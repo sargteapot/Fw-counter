@@ -38,6 +38,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -712,6 +713,14 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
     AlertDialog(onDismissRequest=close,title={Text(if(edit)if(b.kind==Kind.BUTTON)"Configure button" else "Configure counter" else "Counter value")},text={
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(edit)MenuTabs(if(b.kind==Kind.BUTTON)listOf("Actions","Keys","Appearance","Layout")else listOf("Actions","Appearance","Layout"),section,{if(it!="Keys")stopLearning();section=it})
+        if(edit && !valid){
+            val problem=when{
+                parseRgb(colorHex)==null || parseRgb(textHex)==null->"Check colour values in Appearance."
+                b.kind==Kind.BUTTON && !shortcutsValid->"Check shortcut assignments in Keys."
+                else->"Check values and actions in Actions."
+            }
+            Text(problem,color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+        }
         key(section){Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if(b.kind==Kind.COUNTER && (!edit || section=="Actions")){
                 OutlinedTextField(name,{name=it.take(80)},label={Text("Name")},singleLine=true,enabled=edit)
@@ -724,7 +733,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                     if(!validBounds)Text("Check limits: minimum must not exceed maximum.",color=MaterialTheme.colorScheme.error)
                     Text("Values outside limits are clamped when saved.",fontSize=12.sp)
                 }
-                OutlinedButton(onClick={value=start}){Text("Reset to starting value")}
+                OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={value=start}){Text("Reset to starting value")}
             }
             if(edit && b.kind==Kind.BUTTON && section=="Actions"){
                 OutlinedTextField(name,{name=it.take(32)},label={Text("Label")},singleLine=true)
@@ -734,7 +743,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             if(edit && b.kind==Kind.BUTTON && section=="Keys"){
                 MenuHeading("Controller & keyboard")
                 Row(verticalAlignment=Alignment.CenterVertically){Text("Enable physical controls for this dashboard",Modifier.weight(1f));Switch(physical,{physical=it})}
-                Text("Select remote buttons or type comma-separated shortcuts. Modifier combinations are matched exactly.",fontSize=12.sp)
+                Text("Type shortcuts or select remote buttons. Modifier combinations are matched exactly.",fontSize=12.sp)
                 PhysicalKeys.quickCodes.chunked(2).forEach{row->
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
                         row.forEach{code->FilterChip(code in parsed.values,{shortcutText=if(code in parsed.values)Shortcuts.remove(shortcutText,code)else Shortcuts.append(shortcutText,code)},{Text(PhysicalKeys.label(code),fontSize=11.sp)},modifier=Modifier.weight(1f))}
@@ -754,7 +763,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                 }.focusRequester(captureFocus).focusable()){
                     OutlinedButton(onClick={if(learning)stopLearning()else{keyboard?.hide();learn();captureFocus.requestFocus()}},modifier=Modifier.fillMaxWidth()){Text(if(learning)"Listening… press a key (tap to cancel)" else "Learn a key")}
                 }
-                OutlinedButton(onClick={shortcutText=parsed.values.joinToString(", "){Shortcuts.label(it)}},enabled=parsed.errors.isEmpty()){Text("Format shortcuts")}
+                OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={shortcutText=parsed.values.joinToString(", "){Shortcuts.label(it)}},enabled=parsed.errors.isEmpty()){Text("Format shortcuts")}
                 if(parsed.errors.isNotEmpty())Text("Unrecognized: "+parsed.errors.joinToString(", "),color=MaterialTheme.colorScheme.error,fontSize=12.sp)
                 if(tooMany)Text("Dashboard shortcut limit reached.",color=MaterialTheme.colorScheme.error,fontSize=12.sp)
                 if(conflicts.isNotEmpty())Row(verticalAlignment=Alignment.CenterVertically){Checkbox(replaceConflicts,{replaceConflicts=it});Text("Replace existing assignments for "+conflicts.joinToString(", "){Shortcuts.label(it)},fontSize=12.sp)}
@@ -842,13 +851,14 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                 OutlinedTextField(name,{name=it.take(80)},label={Text("Profile name")},singleLine=true)
                 if(mode=="new")Preset.entries.forEach{p->OutlinedButton(onClick={preset=p},modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text((if(preset==p)"✓ " else "")+p.title,fontWeight=FontWeight.SemiBold);Text(p.description,fontSize=12.sp)}}}
                 if(mode=="copy")Text("Duplicates current values, layout and settings; clears counting history and undo/redo.",fontSize=12.sp)
-                OutlinedButton(enabled=name.isNotBlank(),onClick={
+                Button(modifier=Modifier.fillMaxWidth(),enabled=name.isNotBlank(),onClick={
                     save(when(mode){
                         "new"->library.add(name,preset.create())
                         "copy"->library.add(name,selected.dashboard.copy(undo=emptyList(),redo=emptyList(),history=emptyList()))
                         else->library.rename(selected.id,name)
                     })
                 }){Text(if(mode=="rename")"Save name" else "Create profile")}
+                OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={mode=""}){Text("Cancel changes")}
             }
             if(mode=="delete"){
                 Text("Permanently delete ${selected.name} and its counts? Export a backup first.",color=MaterialTheme.colorScheme.error)
@@ -871,6 +881,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             }
             if(busy){if(progress>=0)LinearProgressIndicator(progress={progress/100f},modifier=Modifier.fillMaxWidth())else LinearProgressIndicator(Modifier.fillMaxWidth())}
             if(ready)OutlinedButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick=settings){Text("Android install permission settings")}
+            if(offer!=null && !busy)OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick=check){Text("Check again")}
             Text("Updates require Android confirmation. Existing profiles stay in place during an ordinary upgrade.",fontSize=12.sp)
         }
     },confirmButton={Button(enabled=!busy,onClick={if(ready)install()else if(offer!=null)download()else check()}){Text(if(ready)"Install update" else if(offer!=null)"Download" else "Check now")}},dismissButton={OutlinedButton(enabled=!busy,onClick=close){Text("Close")}})
@@ -894,7 +905,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             if(confirmClear){
                 Text("Clear recorded history? Counts and undo/redo are not changed.")
                 Button(modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error,contentColor=MaterialTheme.colorScheme.onError),onClick={clear();confirmClear=false}){Text("Clear history")}
-                OutlinedButton(onClick={confirmClear=false}){Text("Cancel")}
+                OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={confirmClear=false}){Text("Cancel")}
             }else OutlinedButton(modifier=Modifier.fillMaxWidth(),enabled=d.history.isNotEmpty(),onClick={confirmClear=true}){Text("Clear recorded history")}
         }
     },confirmButton={Button(onClick=close){Text("Done")}})
@@ -905,7 +916,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
     Box(Modifier.size(40.dp).padding(2.dp).clip(shape)
         .background(Brush.verticalGradient(listOf(Color.White.copy(alpha=if(active).30f else .15f),Color.White.copy(alpha=if(active).12f else .035f))))
         .border(1.dp,Color.White.copy(alpha=if(active).45f else .18f),shape)
-        .clickable(enabled=enabled,onClick=click)
+        .clickable(enabled=enabled,role=Role.Button,onClick=click)
         .semantics{contentDescription=label},contentAlignment=Alignment.Center){
         if(symbol=="eye")Canvas(Modifier.size(20.dp)){
             val ink=Color.White.copy(alpha=if(enabled)1f else .32f)
@@ -936,7 +947,7 @@ private fun parseRgb(value:String):Long? {
         palette.forEach{v->
             Box(Modifier.size(32.dp).clip(CircleShape).background(Color(v.toInt()))
                 .border(if(current==v)2.dp else 1.dp,Color.White.copy(alpha=if(current==v)1f else .3f),CircleShape)
-                .clickable{change(rgbHex(v))},contentAlignment=Alignment.Center){
+                .clickable(role=Role.Button){change(rgbHex(v))}.semantics{contentDescription="Colour #"+rgbHex(v)},contentAlignment=Alignment.Center){
                 if(current==v)Text("✓",color=if(v==0xFFFFFFFFL)Color.Black else Color.White)
             }
         }
