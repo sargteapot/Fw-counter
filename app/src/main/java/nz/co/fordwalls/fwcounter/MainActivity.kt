@@ -312,9 +312,9 @@ class MainActivity : ComponentActivity() {
                     val interaction=remember{MutableInteractionSource()}
                     val pressed by interaction.collectIsPressedAsState()
                     val squishing=pressed && !edit
-                    val scaleX by animateFloatAsState(if(squishing)1.075f else 1f,
+                    val squashWidth by animateFloatAsState(if(squishing)1.075f else 1f,
                         animationSpec=spring(dampingRatio=if(squishing).8f else .43f,stiffness=if(squishing)750f else 420f),label="bubble width")
-                    val scaleY by animateFloatAsState(if(squishing).86f else 1f,
+                    val squashHeight by animateFloatAsState(if(squishing).86f else 1f,
                         animationSpec=spring(dampingRatio=if(squishing).8f else .43f,stiffness=if(squishing)750f else 420f),label="bubble height")
                     val content=when(b.kind) { Kind.COUNTER -> d.counters.find{it.id==b.counterId}?.value?.toString() ?: "—"; else -> b.label }
                     val action: () -> Unit = {
@@ -337,7 +337,7 @@ class MainActivity : ComponentActivity() {
                             }
                         } else Modifier)
                         .clickable(interactionSource=interaction,indication=null,onClick=action)
-                        .graphicsLayer{this.scaleX=if(d.squish)scaleX else 1f;this.scaleY=if(d.squish)scaleY else 1f}
+                        .graphicsLayer{scaleX=if(d.squish)squashWidth else 1f;scaleY=if(d.squish)squashHeight else 1f}
                         .then(if(d.glass)Modifier.soapFilm(base,b.opacity,b.circle,edit) else Modifier
                             .shadow(if(edit)2.dp else 4.dp,shape,clip=false)
                             .clip(shape).background(base.copy(alpha=b.opacity))
