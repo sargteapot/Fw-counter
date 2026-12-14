@@ -22,9 +22,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -311,7 +311,11 @@ class MainActivity : ComponentActivity() {
                     val base=Color(b.color.toInt())
                     val interaction=remember{MutableInteractionSource()}
                     val pressed by interaction.collectIsPressedAsState()
-                    val scale by animateFloatAsState(if(pressed && !edit).96f else 1f,label="bubble press")
+                    val squishing=pressed && !edit
+                    val scaleX by animateFloatAsState(if(squishing)1.075f else 1f,
+                        animationSpec=spring(dampingRatio=if(squishing).8f else .43f,stiffness=if(squishing)750f else 420f),label="bubble width")
+                    val scaleY by animateFloatAsState(if(squishing).86f else 1f,
+                        animationSpec=spring(dampingRatio=if(squishing).8f else .43f,stiffness=if(squishing)750f else 420f),label="bubble height")
                     val content=when(b.kind) { Kind.COUNTER -> d.counters.find{it.id==b.counterId}?.value?.toString() ?: "—"; else -> b.label }
                     val action: () -> Unit = {
                         val current=latest
@@ -332,19 +336,13 @@ class MainActivity : ComponentActivity() {
                                 if(py>0) dragY=(dragY+amount.y/py).coerceIn(0f,1f)
                             }
                         } else Modifier)
-                        .graphicsLayer{scaleX=scale;scaleY=scale}
-                        .shadow(if(edit)2.dp else 7.dp,shape,clip=false)
-                        .clip(shape)
-                        .background(if(d.glass)Brush.verticalGradient(listOf(
-                            lerp(base,Color.White,.44f).copy(alpha=b.opacity*.79f),
-                            lerp(base,Color.White,.13f).copy(alpha=b.opacity*.64f),
-                            base.copy(alpha=b.opacity*.72f),
-                            lerp(base,Color.Black,.38f).copy(alpha=b.opacity*.86f)
-                        ))else Brush.verticalGradient(listOf(base.copy(alpha=b.opacity),base.copy(alpha=b.opacity))))
-                        .border(if(edit)1.5.dp else 1.dp,Brush.verticalGradient(listOf(Color.White.copy(alpha=if(edit).8f else .48f*b.opacity),Color.White.copy(alpha=.07f*b.opacity),Color.White.copy(alpha=.24f*b.opacity))),shape)
-                        .clickable(interactionSource=interaction,indication=null,onClick=action),contentAlignment=Alignment.Center) {
-                        if(d.glass)Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(.76f).fillMaxHeight(.32f).padding(top=2.dp)
-                            .clip(RoundedCornerShape(50)).background(Brush.verticalGradient(listOf(Color.White.copy(alpha=.23f*b.opacity),Color.Transparent))))
+                        .clickable(interactionSource=interaction,indication=null,onClick=action)
+                        .graphicsLayer{this.scaleX=if(d.squish)scaleX else 1f;this.scaleY=if(d.squish)scaleY else 1f}
+                        .then(if(d.glass)Modifier.soapFilm(base,b.opacity,b.circle,edit) else Modifier
+                            .shadow(if(edit)2.dp else 4.dp,shape,clip=false)
+                            .clip(shape).background(base.copy(alpha=b.opacity))
+                            .border(1.dp,Color.White.copy(alpha=if(edit).8f else .15f*b.opacity),shape))
+                        ,contentAlignment=Alignment.Center) {
                         Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(4.dp)) {
                             if(b.kind==Kind.COUNTER) Text(d.counters.find{it.id==b.counterId}?.name ?: "",color=Color.White,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                             Text(content,color=Color.White,fontSize=b.textSize.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,style=LocalTextStyle.current.copy(shadow=androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha=.45f),androidx.compose.ui.geometry.Offset(0f,1f),3f)))
@@ -382,7 +380,8 @@ class MainActivity : ComponentActivity() {
             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Falcon","Mustang","Midnight").forEach{theme->FilterChip(d.theme==theme,{save(latest.copy(theme=theme))},{Text(theme,fontSize=11.sp)},modifier=Modifier.weight(1f))}}
             TextButton(onClick={menu=false;volume=true}){Text("Volume button controls")}
             Text("Volume control: "+if(d.physical)"enabled" else "disabled",fontSize=12.sp)
-            Row(verticalAlignment=Alignment.CenterVertically){Text("Glossy glass bubbles",Modifier.weight(1f));Switch(d.glass,{save(latest.copy(glass=it))})}
+            Row(verticalAlignment=Alignment.CenterVertically){Text("Soap-film bubbles",Modifier.weight(1f));Switch(d.glass,{save(latest.copy(glass=it))})}
+            Row(verticalAlignment=Alignment.CenterVertically){Text("Springy squish animation",Modifier.weight(1f));Switch(d.squish,{save(latest.copy(squish=it))})}
             Text("Menu is fixed in the top bar, leaving the entire canvas for counting.",fontSize=12.sp)
             TextButton(onClick={menu=false;export()}){Text("Export all profiles")}
             TextButton(onClick={menu=false;restore()}){Text("Import / restore backup")}
