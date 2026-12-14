@@ -11,6 +11,12 @@ import android.content.Context
 import android.view.KeyEvent
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -75,6 +81,13 @@ class MainActivity : ComponentActivity() {
     private var pendingLegacy by mutableStateOf<Dashboard?>(null)
     private var tone:ToneGenerator?=null
     private var toneVolume=-1
+    private var mappingOpen by mutableStateOf(false)
+    private var learning by mutableStateOf(false)
+    private var learnedKey by mutableStateOf<Int?>(null)
+    private var foreground=false
+    private var mediaSession:MediaSession?=null
+    private var mediaMask=-1L
+    private val heldKeys=mutableSetOf<Pair<Int,Int>>()
     private val updateIo=Executors.newSingleThreadExecutor()
     private var updateOpen by mutableStateOf(false)
     private var updateBusy by mutableStateOf(false)
@@ -117,6 +130,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        prepareMediaSession()
         checkOnLaunch=prefs.getBoolean("update-on-launch",false)
         try {
             val saved=prefs.getString("profiles-v2",null)
@@ -128,7 +142,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xFF91C8FF),background=Color(0xFF0B1422),surface=Color(0xFF152437))) {
                 val d=dashboard
-                if(d==null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding(),contentAlignment=Alignment.Center) {
+                val rootFocus=remember{FocusRequester()}
+                LaunchedEffect(mappingOpen){rootFocus.requestFocus()}
+                SideEffect{refreshMediaSession()}
+                Box(Modifier.fillMaxSize().onPreviewKeyEvent{handlePhysicalEvent(it.nativeKeyEvent)}.focusRequester(rootFocus).focusable()){
+                if(d!=null && mappingOpen)KeyMappingScreen(d,learning,learnedKey,::save,{learning=false;learnedKey=null;mappingOpen=false},{learning=true;learnedKey=null;rootFocus.requestFocus()},{learning=false;learnedKey=null},{learnedKey=it;learning=false})
+                else if(d==null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding(),contentAlignment=Alignment.Center) {
                     Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(24.dp)) {
                         Text(error ?: "Loading…",color=Color.White)
                         if(error!=null)TextButton(onClick={importFile.launch(arrayOf("application/json","text/plain","application/octet-stream"))}){Text("Restore from backup")}
@@ -138,8 +157,9 @@ class MainActivity : ComponentActivity() {
                     key(lib.activeId) {
                         CounterScreen(d,editing,{editing=it},::save,error,{configuring=it},
                             {exportFile.launch("FW-Counter-profiles.json")},{importFile.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
-                            lib, { next -> if(saveLibrary(next)){editing=false;true}else false }, ::count, {updateOpen=true}, updateOffer!=null)
+                            lib, { next -> if(saveLibrary(next)){editing=false;true}else false }, ::count, {updateOpen=true}, updateOffer!=null, {mappingOpen=true;learning=false;learnedKey=null})
                     }
+                }
                 }
                 if(updateOpen) UpdateDialog(
                     updateBusy,updateMessage,updateOffer,updateFile!=null,updateProgress,checkOnLaunch,
@@ -240,37 +260,95 @@ class MainActivity : ComponentActivity() {
         }catch(_:Exception){tone?.release();tone=null}
         return true
     }
-    override fun onDestroy(){updateIo.shutdownNow();tone?.release();tone=null;super.onDestroy()}
-    private val consumedVolumeKeys = mutableSetOf<Int>()
-    private fun volumeActions(keyCode: Int, d: Dashboard) = when(keyCode) {
-        KeyEvent.KEYCODE_VOLUME_UP -> d.volumeUp
-        KeyEvent.KEYCODE_VOLUME_DOWN -> d.volumeDown
-        else -> emptyList()
-    }
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if(keyCode in consumedVolumeKeys) return true
-        val d=dashboard
-        if(d != null && d.physical && !editing && !configuring && !updateOpen && pendingRestore==null && pendingLegacy==null && hasWindowFocus() && event.repeatCount==0) {
-            val actions=volumeActions(keyCode,d)
-            if(actions.isNotEmpty()) {
-                consumedVolumeKeys.add(keyCode)
-                if(count(d,actions,if(keyCode==KeyEvent.KEYCODE_VOLUME_UP)"Volume up" else "Volume down") && d.haptics)window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                return true
-            }
+    private fun physicalAvailable():Boolean =
+        foreground && hasWindowFocus() && !editing && !configuring && !mappingOpen && !updateOpen &&
+            pendingRestore==null && pendingLegacy==null && dashboard?.physical==true
+    private fun canLearn()=foreground && hasWindowFocus() && mappingOpen && learning
+    private fun handlePhysicalEvent(event:KeyEvent):Boolean{
+        val code=event.keyCode
+        val key=event.deviceId to code
+        if(event.action==KeyEvent.ACTION_UP)return heldKeys.remove(key)
+        if(event.action!=KeyEvent.ACTION_DOWN || !PhysicalKeys.allowed(code))return false
+        if(key in heldKeys)return true
+        if(canLearn()){
+            heldKeys.add(key)
+            if(event.repeatCount==0){learnedKey=code;learning=false;refreshMediaSession()}
+            return true
         }
-        return super.onKeyDown(keyCode,event)
+        val d=dashboard?:return false
+        if(!physicalAvailable())return false
+        val actions=d.actionsForKey(code)
+        if(actions.isEmpty())return false
+        heldKeys.add(key)
+        if(event.repeatCount==0)runPhysical(d,code,actions)
+        return true
     }
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if(consumedVolumeKeys.remove(keyCode)) return true
-        return super.onKeyUp(keyCode,event)
+    private fun runPhysical(d:Dashboard,code:Int,actions:List<Action>){
+        if(count(d,actions,"Key: "+PhysicalKeys.label(code)) && d.haptics)
+            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
     }
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
+    private fun transportCommand(code:Int,alternate:Int?=null){
+        if(canLearn()){learnedKey=code;learning=false;refreshMediaSession();return}
+        val d=dashboard?:return
+        if(!physicalAvailable())return
+        val resolved=if(d.actionsForKey(code).isNotEmpty())code else alternate?:code
+        val actions=d.actionsForKey(resolved)
+        if(actions.isNotEmpty())runPhysical(d,resolved,actions)
+    }
+    @Suppress("DEPRECATION")
+    private fun prepareMediaSession(){
+        mediaSession=MediaSession(this,"FW Counter controls").apply{
+            setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
+            setCallback(object:MediaSession.Callback(){
+                override fun onMediaButtonEvent(intent:Intent):Boolean{
+                    val event=intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)?:return false
+                    return handlePhysicalEvent(event)
+                }
+                override fun onPlay()=transportCommand(KeyEvent.KEYCODE_MEDIA_PLAY,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                override fun onPause()=transportCommand(KeyEvent.KEYCODE_MEDIA_PAUSE,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                override fun onSkipToNext()=transportCommand(KeyEvent.KEYCODE_MEDIA_NEXT)
+                override fun onSkipToPrevious()=transportCommand(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                override fun onStop()=transportCommand(KeyEvent.KEYCODE_MEDIA_STOP)
+                override fun onFastForward()=transportCommand(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+                override fun onRewind()=transportCommand(KeyEvent.KEYCODE_MEDIA_REWIND)
+            })
+        }
+    }
+    private fun refreshMediaSession(){
+        val session=mediaSession?:return
+        val d=dashboard
+        val codes=if(canLearn())PhysicalKeys.mediaCodes else if(physicalAvailable() && d!=null)
+            PhysicalKeys.mediaCodes.filter{d.actionsForKey(it).isNotEmpty()}.toSet() else emptySet()
+        var mask=0L
+        if(85 in codes || 79 in codes || 126 in codes)mask=mask or PlaybackState.ACTION_PLAY
+        if(85 in codes || 79 in codes || 127 in codes)mask=mask or PlaybackState.ACTION_PAUSE
+        if(85 in codes || 79 in codes)mask=mask or PlaybackState.ACTION_PLAY_PAUSE
+        if(87 in codes)mask=mask or PlaybackState.ACTION_SKIP_TO_NEXT
+        if(88 in codes)mask=mask or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        if(86 in codes)mask=mask or PlaybackState.ACTION_STOP
+        if(89 in codes)mask=mask or PlaybackState.ACTION_REWIND
+        if(90 in codes)mask=mask or PlaybackState.ACTION_FAST_FORWARD
+        if(mask!=mediaMask){
+            mediaMask=mask
+            session.setPlaybackState(PlaybackState.Builder().setActions(mask).setState(PlaybackState.STATE_PAUSED,0L,0f).build())
+        }
+        if(session.isActive!=(codes.isNotEmpty()))session.isActive=codes.isNotEmpty()
+    }
+    override fun onResume(){super.onResume();foreground=true;refreshMediaSession()}
+    override fun onPause(){foreground=false;heldKeys.clear();refreshMediaSession();super.onPause()}
+    override fun onDestroy(){mediaSession?.release();mediaSession=null;updateIo.shutdownNow();tone?.release();tone=null;super.onDestroy()}
+    override fun onKeyDown(keyCode:Int,event:KeyEvent):Boolean =
+        handlePhysicalEvent(event)||super.onKeyDown(keyCode,event)
+    override fun onKeyUp(keyCode:Int,event:KeyEvent):Boolean =
+        handlePhysicalEvent(event)||super.onKeyUp(keyCode,event)
+    override fun onWindowFocusChanged(hasFocus:Boolean){
         super.onWindowFocusChanged(hasFocus)
-        if(!hasFocus) consumedVolumeKeys.clear()
+        if(!hasFocus)heldKeys.clear()
+        refreshMediaSession()
     }
 }
 
-@Composable private fun CounterScreen(d: Dashboard, edit: Boolean, setEdit:(Boolean)->Unit, save:(Dashboard)->Boolean, error:String?, setConfiguring:(Boolean)->Unit, export:()->Unit, restore:()->Unit, library:ProfileLibrary, saveProfiles:(ProfileLibrary)->Boolean, count:(Dashboard,List<Action>,String)->Boolean, openUpdates:()->Unit, updateAvailable:Boolean) {
+@Composable private fun CounterScreen(d: Dashboard, edit: Boolean, setEdit:(Boolean)->Unit, save:(Dashboard)->Boolean, error:String?, setConfiguring:(Boolean)->Unit, export:()->Unit, restore:()->Unit, library:ProfileLibrary, saveProfiles:(ProfileLibrary)->Boolean, count:(Dashboard,List<Action>,String)->Boolean, openUpdates:()->Unit, updateAvailable:Boolean, openKeyMapping:()->Unit) {
     var menu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var add by remember { mutableStateOf(false) }
@@ -494,8 +572,9 @@ class MainActivity : ComponentActivity() {
             }else Row(verticalAlignment=Alignment.CenterVertically){Text("Snap to position grid",Modifier.weight(1f));Switch(d.snap,{save(latest.copy(snap=it))})}
             Text("Dashboard theme")
             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Falcon","Mustang","Midnight").forEach{theme->FilterChip(d.theme==theme,{save(latest.copy(theme=theme))},{Text(theme,fontSize=11.sp)},modifier=Modifier.weight(1f))}}
-            TextButton(onClick={menu=false;volume=true}){Text("Volume button controls")}
-            Text("Volume control: "+if(d.physical)"enabled" else "disabled",fontSize=12.sp)
+            TextButton(onClick={menu=false;openKeyMapping()}){Text("Bluetooth controller & keyboard")}
+            TextButton(onClick={menu=false;volume=true}){Text("Legacy volume actions")}
+            Text("Physical controls: "+if(d.physical)"enabled" else "disabled",fontSize=12.sp)
             Row(verticalAlignment=Alignment.CenterVertically){Text("Soap-film bubbles",Modifier.weight(1f));Switch(d.glass,{save(latest.copy(glass=it))})}
             Row(verticalAlignment=Alignment.CenterVertically){Text("Fingertip membrane dent",Modifier.weight(1f));Switch(d.squish,{save(latest.copy(squish=it))})}
             Text("Menu is fixed in the top bar, leaving the entire canvas for counting.",fontSize=12.sp)
@@ -786,6 +865,74 @@ private fun parseRgb(value:String):Long? {
                 val mask=255L shl shift
                 change(rgbHex((rgb and mask.inv()) or (v.roundToInt().toLong() shl shift)))
             },valueRange=0f..255f)
+        }
+    }
+}
+
+@Composable private fun KeyMappingScreen(d:Dashboard,learning:Boolean,candidate:Int?,save:(Dashboard)->Boolean,close:()->Unit,learn:()->Unit,cancel:()->Unit,choose:(Int)->Unit){
+    val buttons=d.bubbles.filter{it.kind==Kind.BUTTON}
+    var selected by remember{mutableStateOf(buttons.firstOrNull()?.id)}
+    val chosen=buttons.firstOrNull{it.id==selected}
+    val existing=candidate?.let{d.keyAssignments[it]}
+    val legacy=candidate?.let{it !in d.keyAssignments && (it==24 && d.volumeUp.isNotEmpty() || it==25 && d.volumeDown.isNotEmpty())}?:false
+    BackHandler{if(learning||candidate!=null)cancel()else close()}
+    Column(Modifier.fillMaxSize().background(Color(0xFF0B1422)).safeDrawingPadding()){
+        Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){
+            Text("Physical controls",fontSize=21.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+            TextButton(onClick=close){Text("Done")}
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text("Enable on locked dashboard",Modifier.weight(1f))
+                Switch(d.physical,{save(d.copy(physical=it))})
+            }
+            Text("Pair your Bluetooth remote or keyboard in Android settings first. Each key runs the assigned bubble's current actions once per press.",fontSize=13.sp)
+            Text("Choose an action bubble",fontWeight=FontWeight.Bold)
+            if(buttons.isEmpty())Text("Add a button to the dashboard first.")
+            buttons.forEachIndexed{index,b->
+                Row(Modifier.fillMaxWidth().clickable{selected=b.id;cancel()},verticalAlignment=Alignment.CenterVertically){
+                    RadioButton(selected==b.id,{selected=b.id;cancel()})
+                    Column(Modifier.weight(1f)){
+                        Text(b.label.ifBlank{"Button "+(index+1)})
+                        Text(d.keyAssignments.filterValues{it==b.id}.keys.sorted().joinToString{PhysicalKeys.label(it)}.ifBlank{"No keys assigned"},fontSize=12.sp)
+                    }
+                }
+            }
+            if(chosen!=null){
+                HorizontalDivider()
+                Button(onClick=learn,enabled=!learning,modifier=Modifier.fillMaxWidth()){Text(if(learning)"Listening… press a physical key" else "Learn a key")}
+                if(learning)TextButton(onClick=cancel){Text("Cancel listening")}
+                Text("Or select a common remote / keyboard key",fontSize=13.sp)
+                PhysicalKeys.quickCodes.chunked(3).forEach{row->
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        row.forEach{code->FilterChip(candidate==code,{choose(code)},{Text(PhysicalKeys.label(code),fontSize=11.sp)},modifier=Modifier.weight(1f))}
+                        repeat(3-row.size){Spacer(Modifier.weight(1f))}
+                    }
+                }
+                if(candidate!=null){
+                    Card(Modifier.fillMaxWidth()){
+                        Column(Modifier.padding(12.dp)){
+                            Text("Assign "+PhysicalKeys.label(candidate)+" to "+chosen.label.ifBlank{"button"},fontWeight=FontWeight.Bold)
+                            if(existing!=null && existing!=chosen.id)Text("This replaces its existing bubble assignment.")
+                            if(legacy)Text("This overrides the legacy volume action while the key is assigned.")
+                            Button(enabled=existing!=chosen.id && (existing!=null || d.keyAssignments.size<128),onClick={if(save(d.assignKey(candidate,chosen.id)))cancel()}){
+                                Text(if(existing!=null && existing!=chosen.id || legacy)"Replace assignment" else if(existing==chosen.id)"Already assigned" else "Assign key")
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider()
+            Text("Current mappings",fontWeight=FontWeight.Bold)
+            if(d.keyAssignments.isEmpty())Text("No bubble key mappings yet.",fontSize=13.sp)
+            d.keyAssignments.toSortedMap().forEach{(code,id)->
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){Text(PhysicalKeys.label(code));Text(buttons.firstOrNull{it.id==id}?.label?.ifBlank{"Button"}?:"Button",fontSize=12.sp)}
+                    TextButton(onClick={save(d.unassignKey(code))}){Text("Remove")}
+                }
+            }
+            Text("Media buttons depend on Android's routing and may temporarily take priority over your music app while this dashboard is active. Counter releases its media session outside the active screen. System-reserved keys cannot be assigned.",fontSize=12.sp,color=Color(0xFFB9DCFF))
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

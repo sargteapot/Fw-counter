@@ -34,11 +34,13 @@ fun newId() = UUID.randomUUID().toString()
     val snap: Boolean = false, val theme: String = "Falcon",
     val sound: Boolean = false, val soundStyle: String = "Click", val soundVolume: Int = 45,
     val redo:List<Map<String,Long>> = emptyList(), val history:List<CountEvent> = emptyList(), val glass:Boolean = true, val squish:Boolean = true,
-    val magnets:Boolean = false, val snapAngle:Boolean = true, val magnetStrength:Int = 8
+    val magnets:Boolean = false, val snapAngle:Boolean = true, val magnetStrength:Int = 8,
+    val keyAssignments:Map<Int,String> = emptyMap()
 ) {
     init {
         require(magnetStrength in 3..20 && soundStyle in listOf("Click","Beep","Chime") && soundVolume in 0..100 && theme in listOf("Falcon", "Mustang", "Midnight") && schema == 1 && counters.map { it.id }.distinct().size == counters.size &&
             bubbles.map { it.id }.distinct().size == bubbles.size && bubbles.count { it.kind == Kind.MENU } == 1)
+        require(keyAssignments.size<=128 && keyAssignments.all{(key,id)->PhysicalKeys.allowed(key) && bubbles.any{it.id==id && it.kind==Kind.BUTTON}})
         val ids = counters.map { it.id }.toSet()
         require(bubbles.all { b -> (b.kind != Kind.COUNTER || b.counterId in ids) && b.actions.all { it.counterId in ids } })
         require((volumeUp + volumeDown).all { it.counterId in ids })
@@ -101,7 +103,18 @@ fun newId() = UUID.randomUUID().toString()
         val b=bubbles.find{it.id==id && it.kind!=Kind.MENU} ?: return this
         return copy(bubbles=bubbles+b.copy(id=newId(),x=position(if(b.x>.9f)b.x-.1f else b.x+.08f),y=position(if(b.y>.9f)b.y-.1f else b.y+.08f)))
     }
-    fun removeBubble(id:String):Dashboard = copy(bubbles=bubbles.filterNot{it.id==id && it.kind!=Kind.MENU})
+    fun assignKey(code:Int,bubbleId:String):Dashboard {
+        require(PhysicalKeys.allowed(code) && bubbles.any{it.id==bubbleId && it.kind==Kind.BUTTON})
+        return copy(keyAssignments=keyAssignments+(code to bubbleId))
+    }
+    fun unassignKey(code:Int)=copy(keyAssignments=keyAssignments-code)
+    fun actionsForKey(code:Int):List<Action>{
+        val assigned=keyAssignments[code]
+        if(assigned!=null)return bubbles.firstOrNull{it.id==assigned && it.kind==Kind.BUTTON}?.actions.orEmpty()
+        return when(code){24->volumeUp;25->volumeDown;else->emptyList()}
+    }
+    fun removeBubble(id:String):Dashboard = copy(bubbles=bubbles.filterNot{it.id==id && it.kind!=Kind.MENU},
+        keyAssignments=keyAssignments.filterValues{it!=id})
     fun layer(id:String,front:Boolean):Dashboard {
         val b=bubbles.find{it.id==id && it.kind!=Kind.MENU} ?: return this
         val rest=bubbles.filterNot{it.id==id}

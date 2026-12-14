@@ -160,4 +160,21 @@ class CounterModelTest {
         assertEquals(initial.counters,final.counters)
         assertEquals(second.cx,BubblePose.from(final.bubbles.first(),cw,ch).cx,.001f)
     }
+    @Test fun physicalKeysFollowBubbleActionsAndLegacyVolume(){
+        val d=Dashboard.starter()
+        val button=d.bubbles.first{it.kind==Kind.BUTTON}
+        val other=d.bubbles.last{it.kind==Kind.BUTTON}
+        val legacy=d.copy(volumeUp=other.actions)
+        assertEquals(other.actions,legacy.actionsForKey(24))
+        val bound=legacy.assignKey(24,button.id).assignKey(29,button.id).assignKey(87,other.id)
+        assertEquals(button.actions,bound.actionsForKey(24))
+        assertEquals(button.actions,bound.actionsForKey(29))
+        assertEquals(other.actions,bound.actionsForKey(87))
+        val changed=bound.copy(bubbles=bound.bubbles.map{if(it.id==button.id)it.copy(actions=other.actions)else it})
+        assertEquals(other.actions,changed.actionsForKey(29))
+        assertEquals(other.actions,bound.unassignKey(24).actionsForKey(24))
+        assertTrue(bound.removeBubble(button.id).actionsForKey(29).isEmpty())
+        assertFalse(PhysicalKeys.allowed(3));assertFalse(PhysicalKeys.allowed(4));assertFalse(PhysicalKeys.allowed(26))
+        assertEquals(bound,Json.decodeFromString<Dashboard>(Json.encodeToString(bound)))
+    }
 }
