@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
                 if(d==null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding(),contentAlignment=Alignment.Center) {
                     Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(24.dp)) {
                         Text(error ?: "Loading…",color=Color.White)
-                        if(error!=null)TextButton(onClick={importFile.launch(arrayOf("application/json","text/plain","application/octet-stream"))}){Text("Restore from backup")}
+                        if(error!=null)OutlinedButton(onClick={importFile.launch(arrayOf("application/json","text/plain","application/octet-stream"))}){Text("Restore from backup")}
                     }
                 }
                 else library?.let { lib ->
@@ -167,16 +167,16 @@ class MainActivity : ComponentActivity() {
                 pendingRestore?.let { candidate ->
                     AlertDialog(onDismissRequest={pendingRestore=null},title={Text("Replace all dashboards?")},
                         text={Text("This replaces the entire profile library, including counts and layouts. Export a backup first if you need to retain them.")},
-                        confirmButton={TextButton(onClick={if(saveLibrary(candidate)){pendingRestore=null;editing=false}}){Text("Restore")}},
-                        dismissButton={TextButton(onClick={pendingRestore=null}){Text("Cancel")}})
+                        confirmButton={Button(onClick={if(saveLibrary(candidate)){pendingRestore=null;editing=false}}){Text("Restore")}},
+                        dismissButton={OutlinedButton(onClick={pendingRestore=null}){Text("Cancel")}})
                 }
                 pendingLegacy?.let { candidate ->
                     AlertDialog(onDismissRequest={pendingLegacy=null},title={Text("Import dashboard as new profile?")},
                         text={Text("Your existing profiles and counts stay intact.")},
-                        confirmButton={TextButton(enabled=(library?.profiles?.size?:30)<30,onClick={
+                        confirmButton={Button(enabled=(library?.profiles?.size?:30)<30,onClick={
                             val lib=library
                             if(lib!=null && lib.profiles.size<30 && saveLibrary(lib.add("Imported dashboard",candidate))){pendingLegacy=null;editing=false}
-                        }){Text("Import")}},dismissButton={TextButton(onClick={pendingLegacy=null}){Text("Cancel")}})
+                        }){Text("Import")}},dismissButton={OutlinedButton(onClick={pendingLegacy=null}){Text("Cancel")}})
                 }
             }
         }
@@ -350,6 +350,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable private fun CounterScreen(d: Dashboard, edit: Boolean, setEdit:(Boolean)->Unit, save:(Dashboard)->Boolean, error:String?, setConfiguring:(Boolean)->Unit, export:()->Unit, restore:()->Unit, library:ProfileLibrary, saveProfiles:(ProfileLibrary)->Boolean, count:(Dashboard,List<Action>,String)->Boolean, openUpdates:()->Unit, updateAvailable:Boolean, learning:Boolean, learnedKey:Int?, learningBubble:String?, startLearning:(String)->Unit, stopLearning:()->Unit) {
+    var menuSection by remember{mutableStateOf("Dashboard")}
     var menu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var add by remember { mutableStateOf(false) }
@@ -378,10 +379,10 @@ class MainActivity : ComponentActivity() {
             .border(1.dp,Color.White.copy(alpha=.17f),RoundedCornerShape(24.dp)).padding(horizontal=5.dp,vertical=2.dp),
             verticalAlignment=Alignment.CenterVertically) {
             Image(painterResource(R.drawable.fw_counter_logo),contentDescription="FW Counter",modifier=Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)))
-            Column(Modifier.weight(1f).clickable{profiles=true}.padding(horizontal=6.dp,vertical=3.dp)){
+            OutlinedButton(onClick={profiles=true},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=5.dp,vertical=3.dp),shape=RoundedCornerShape(16.dp)){ Column(horizontalAlignment=Alignment.Start){
                 Text("FW COUNTER",color=accent,fontSize=10.sp,fontWeight=FontWeight.SemiBold,letterSpacing=1.sp,maxLines=1)
-                Text(library.active.name+" ▾",color=Color.White,fontSize=14.sp,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
-            }
+                Text(library.active.name+" ▾",color=Color.White,fontSize=12.sp,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }}
             GlassTool("↶","Undo",d.undo.isNotEmpty(),false){save(latest.undoLast())}
             GlassTool("↷","Redo",d.redo.isNotEmpty(),false){save(latest.redoLast())}
             GlassTool(if(edit)"✓" else "✎",if(edit)"Lock layout" else "Edit layout",true,edit){setEdit(!edit)}
@@ -542,29 +543,24 @@ class MainActivity : ComponentActivity() {
         }
     }
     if(menu) AlertDialog(onDismissRequest={menu=false},title={Text("Control panel")},text={
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            TextButton(onClick={menu=false;profiles=true}){Text("Dashboard profiles")}
-            TextButton(onClick={menu=false;historyOpen=true}){Text("Counting history")}
-            TextButton(onClick={setEdit(!edit);menu=false}) {Text(if(edit)"Lock layout" else "Edit layout")}
-            TextButton(onClick={menu=false;add=true}) {Text("Add counter")}
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            MenuTabs(listOf("Dashboard","Appearance","Controls","Data"),menuSection,{menuSection=it})
+            key(menuSection){Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            when(menuSection){
+            "Dashboard"->{
+            MenuHeading("Manage dashboard")
+            OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={menu=false;profiles=true}){Text("Dashboard profiles")}
+            OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={setEdit(!edit);menu=false}) {Text(if(edit)"Lock layout" else "Edit layout")}
+            Button(modifier=Modifier.fillMaxWidth(),onClick={menu=false;add=true}) {Text("Add counter")}
             val hidden=latest.counters.filter{c->latest.bubbles.none{it.kind==Kind.COUNTER && it.counterId==c.id}}
-            hidden.forEach{c->TextButton(onClick={
+            hidden.forEach{c->OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={
                 if(save(latest.copy(bubbles=latest.bubbles+Bubble(kind=Kind.COUNTER,counterId=c.id,x=.5f,y=.2f,width=180,height=100,color=0xFF1D3049)))){menu=false;setEdit(true)}
             }){Text("Restore display: "+c.name)}}
-            TextButton(onClick={
+            Button(modifier=Modifier.fillMaxWidth(),onClick={
                 val c=latest.counters.firstOrNull()
-                if(c!=null) save(latest.copy(bubbles=latest.bubbles+Bubble(kind=Kind.BUTTON,label="+",actions=listOf(Action(c.id)),x=.7f,y=.45f)))
-                menu=false;setEdit(true)
+                if(c!=null && save(latest.copy(bubbles=latest.bubbles+Bubble(kind=Kind.BUTTON,label="+",actions=listOf(Action(c.id)),x=.7f,y=.45f)))){menu=false;setEdit(true)}
             },enabled=d.counters.isNotEmpty()) {Text("Add button")}
-            Row(verticalAlignment=Alignment.CenterVertically){Text("Haptics",Modifier.weight(1f));Switch(checked=d.haptics,onCheckedChange={save(latest.copy(haptics=it))})}
-            Row(verticalAlignment=Alignment.CenterVertically){Text("Sound feedback",Modifier.weight(1f));Switch(d.sound,{save(latest.copy(sound=it))})}
-            if(d.sound){
-                Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Click","Beep","Chime").forEach{style->FilterChip(d.soundStyle==style,{save(latest.copy(soundStyle=style))},{Text(style,fontSize=11.sp)},modifier=Modifier.weight(1f))}}
-                Text("Sound volume")
-                var loudness by remember(d.soundVolume){mutableFloatStateOf(d.soundVolume.toFloat())}
-                Slider(loudness,{loudness=it},onValueChangeFinished={save(latest.copy(soundVolume=loudness.toInt()))},valueRange=0f..100f)
-            }
-            Text("Layout alignment",fontWeight=FontWeight.Bold)
+            MenuHeading("Layout alignment")
             Row(verticalAlignment=Alignment.CenterVertically){Text("Magnetic alignment",Modifier.weight(1f));Switch(d.magnets,{save(latest.copy(magnets=it))})}
             if(d.magnets){
                 Text("Snap nearby edges and centres; drag away to release.",fontSize=12.sp)
@@ -573,26 +569,48 @@ class MainActivity : ComponentActivity() {
                 Slider(strength,{strength=it},onValueChangeFinished={save(latest.copy(magnetStrength=strength.roundToInt()))},valueRange=3f..20f)
                 Row(verticalAlignment=Alignment.CenterVertically){Text("Snap rotation near 15°",Modifier.weight(1f));Switch(d.snapAngle,{save(latest.copy(snapAngle=it))})}
             }else Row(verticalAlignment=Alignment.CenterVertically){Text("Snap to position grid",Modifier.weight(1f));Switch(d.snap,{save(latest.copy(snap=it))})}
-            Text("Dashboard theme")
+            }
+            "Appearance"->{
+            MenuHeading("Dashboard theme")
             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Falcon","Mustang","Midnight").forEach{theme->FilterChip(d.theme==theme,{save(latest.copy(theme=theme))},{Text(theme,fontSize=11.sp)},modifier=Modifier.weight(1f))}}
-            Row(verticalAlignment=Alignment.CenterVertically){Text("Physical controls",Modifier.weight(1f));Switch(d.physical,{save(latest.copy(physical=it))})}
-            Text("Assign controller or keyboard shortcuts inside each action bubble’s settings.",fontSize=12.sp)
-            TextButton(onClick={menu=false;volume=true}){Text("Legacy volume actions")}
-            Text("Physical controls: "+if(d.physical)"enabled" else "disabled",fontSize=12.sp)
             Row(verticalAlignment=Alignment.CenterVertically){Text("Soap-film bubbles",Modifier.weight(1f));Switch(d.glass,{save(latest.copy(glass=it))})}
             Row(verticalAlignment=Alignment.CenterVertically){Text("Fingertip membrane dent",Modifier.weight(1f));Switch(d.squish,{save(latest.copy(squish=it))})}
-            Text("Menu is fixed in the top bar, leaving the entire canvas for counting.",fontSize=12.sp)
-            TextButton(onClick={menu=false;export()}){Text("Export all profiles")}
-            TextButton(onClick={menu=false;restore()}){Text("Import / restore backup")}
-            TextButton(onClick={menu=false;openUpdates()}){Text(if(updateAvailable)"Update available" else "Check for updates")}
-            Text("Preview • "+BuildConfig.VERSION_NAME+" • build "+BuildConfig.VERSION_CODE)
+            }
+            "Controls"->{
+                MenuHeading("Physical controls")
+                Row(verticalAlignment=Alignment.CenterVertically){Text("Enable remote and keyboard",Modifier.weight(1f));Switch(d.physical,{save(latest.copy(physical=it))})}
+                Text("Assign shortcuts in each action bubble. Controls work while locked.",fontSize=12.sp)
+                OutlinedButton(onClick={menu=false;volume=true},modifier=Modifier.fillMaxWidth()){Text("Legacy volume actions")}
+                HorizontalDivider()
+                MenuHeading("Feedback")
+                Row(verticalAlignment=Alignment.CenterVertically){Text("Haptics",Modifier.weight(1f));Switch(d.haptics,{save(latest.copy(haptics=it))})}
+                Row(verticalAlignment=Alignment.CenterVertically){Text("Sound feedback",Modifier.weight(1f));Switch(d.sound,{save(latest.copy(sound=it))})}
+                if(d.sound){
+                    Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Click","Beep","Chime").forEach{style->FilterChip(d.soundStyle==style,{save(latest.copy(soundStyle=style))},{Text(style,fontSize=11.sp)},modifier=Modifier.weight(1f))}}
+                    Text("Sound volume")
+                    var loudness by remember(d.soundVolume){mutableFloatStateOf(d.soundVolume.toFloat())}
+                    Slider(loudness,{loudness=it},onValueChangeFinished={save(latest.copy(soundVolume=loudness.toInt()))},valueRange=0f..100f)
+                }
+            }
+            else->{
+                MenuHeading("History & backups")
+                OutlinedButton(onClick={menu=false;historyOpen=true},modifier=Modifier.fillMaxWidth()){Text("Counting history")}
+                OutlinedButton(onClick={menu=false;export()},modifier=Modifier.fillMaxWidth()){Text("Export all profiles")}
+                OutlinedButton(onClick={menu=false;restore()},modifier=Modifier.fillMaxWidth()){Text("Import / restore backup")}
+                HorizontalDivider()
+                MenuHeading("Software")
+                Button(onClick={menu=false;openUpdates()},modifier=Modifier.fillMaxWidth()){Text(if(updateAvailable)"Update available" else "Check for updates")}
+                Text(BuildConfig.VERSION_NAME+" · build "+BuildConfig.VERSION_CODE,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            }
+            }}
         }
-    },confirmButton={TextButton(onClick={menu=false}){Text("Close")}})
+    },confirmButton={Button(onClick={menu=false}){Text("Close")}})
     if(add) {
         var name by remember {mutableStateOf("")}
         AlertDialog(onDismissRequest={add=false},title={Text("New counter")},text={OutlinedTextField(name,{name=it},label={Text("Name")},singleLine=true)},
-            confirmButton={TextButton(enabled=name.isNotBlank(),onClick={if(save(latest.addCounter(name.trim().take(80)))){add=false;setEdit(true)}}){Text("Add")}},
-            dismissButton={TextButton(onClick={add=false}){Text("Cancel")}})
+            confirmButton={Button(enabled=name.isNotBlank(),onClick={if(save(latest.addCounter(name.trim().take(80)))){add=false;setEdit(true)}}){Text("Add")}},
+            dismissButton={OutlinedButton(onClick={add=false}){Text("Cancel")}})
     }
     if(historyOpen) HistoryDialog(d,{historyOpen=false},{save(latest.copy(history=emptyList()))})
     if(profiles) ProfilesDialog(library,{profiles=false},{next->if(saveProfiles(next))profiles=false})
@@ -603,7 +621,7 @@ class MainActivity : ComponentActivity() {
 
 private data class DraftAction(val id:String=newId(),val target:String,val op:Operation=Operation.ADD,val amount:String="1",val step:Boolean=false) {
     fun valid(counters:List<Counter>)=counters.any{it.id==target} && (op==Operation.RESET || (op==Operation.ADD && step) || amount.toLongOrNull()!=null)
-    fun action()=Action(target,op,if(op==Operation.RESET)0 else if(op==Operation.ADD && step)if(amount=="-1")-1 else 1 else amount.toLong(),op==Operation.ADD && step)
+    fun action()=Action(target,op,if(op==Operation.RESET)0 else if(op==Operation.ADD && step)if(amount.startsWith("-"))-1 else 1 else amount.toLong(),op==Operation.ADD && step)
 }
 private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.operation,amount=it.amount.toString(),step=it.useStep)}
 @Composable private fun ActionEditor(counters:List<Counter>,actions:List<DraftAction>,change:(List<DraftAction>)->Unit) {
@@ -616,30 +634,30 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                 Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Text("Action ${index+1}",Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
-                        TextButton(onClick={change(actions.filterNot{it.id==a.id})}){Text("Remove")}
+                        OutlinedButton(onClick={change(actions.filterNot{it.id==a.id})}){Text("Remove")}
                     }
                     Box {
                         OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth()){Text(counters.find{it.id==a.target}?.name?:"Select counter")}
                         DropdownMenu(expanded,{expanded=false}){counters.forEach{c->DropdownMenuItem(text={Text(c.name)},onClick={update(a.copy(target=c.id));expanded=false})}}
                     }
                     Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){Operation.entries.forEach{op->
-                        FilterChip(a.op==op,{update(a.copy(op=op))},{Text(when(op){Operation.ADD->"Add";Operation.SET->"Set";Operation.RESET->"Reset"},fontSize=12.sp)})
+                        FilterChip(a.op==op,{update(a.copy(op=op))},{Text(when(op){Operation.ADD->"Add";Operation.SET->"Set";Operation.RESET->"Reset"},fontSize=12.sp)},modifier=Modifier.weight(1f))
                     }}
                     if(a.op==Operation.ADD){
                         Row(verticalAlignment=Alignment.CenterVertically){Text("Use counter step",Modifier.weight(1f));Switch(a.step,{update(a.copy(step=it,amount=if(it && a.amount.startsWith("-"))"-1" else if(it)"1" else a.amount))})}
                     }
                     if(a.op==Operation.ADD && a.step){
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){FilterChip(a.amount!="-1",{update(a.copy(amount="1"))},{Text("Increment")});FilterChip(a.amount=="-1",{update(a.copy(amount="-1"))},{Text("Decrement")})}
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){FilterChip(!a.amount.startsWith("-"),{update(a.copy(amount="1"))},{Text("Increment")});FilterChip(a.amount.startsWith("-"),{update(a.copy(amount="-1"))},{Text("Decrement")})}
                     }else if(a.op!=Operation.RESET) OutlinedTextField(a.amount,{update(a.copy(amount=it.take(20)))},label={Text(if(a.op==Operation.ADD)"Signed amount" else "Set value")},singleLine=true,isError=a.amount.toLongOrNull()==null)
                     if(actions.size>1)Row{
-                        TextButton(enabled=index>0,onClick={val n=actions.toMutableList();val old=n.removeAt(index);n.add(index-1,old);change(n)}){Text("Earlier")}
-                        TextButton(enabled=index<actions.lastIndex,onClick={val n=actions.toMutableList();val old=n.removeAt(index);n.add(index+1,old);change(n)}){Text("Later")}
+                        OutlinedButton(enabled=index>0,onClick={val n=actions.toMutableList();val old=n.removeAt(index);n.add(index-1,old);change(n)}){Text("Earlier")}
+                        OutlinedButton(enabled=index<actions.lastIndex,onClick={val n=actions.toMutableList();val old=n.removeAt(index);n.add(index+1,old);change(n)}){Text("Later")}
                     }
                 }
             }
         }
     }
-    TextButton(enabled=counters.isNotEmpty() && actions.size<32,onClick={change(actions+DraftAction(target=counters.first().id))}){Text("+ Add action")}
+    Button(modifier=Modifier.fillMaxWidth(),enabled=counters.isNotEmpty() && actions.size<32,onClick={change(actions+DraftAction(target=counters.first().id))}){Text("+ Add action")}
 }
 @Composable private fun VolumeDialog(d:Dashboard,close:()->Unit,save:(Dashboard)->Unit){
     var enabled by remember{mutableStateOf(d.physical)}
@@ -653,7 +671,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             HorizontalDivider()
             Text("Volume down",fontWeight=FontWeight.Bold);ActionEditor(d.counters,down,{down=it})
         }
-    },confirmButton={TextButton(enabled=(up+down).all{it.valid(d.counters)},onClick={save(d.copy(physical=enabled,volumeUp=up.map{it.action()},volumeDown=down.map{it.action()}))}){Text("Save")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
+    },confirmButton={Button(enabled=(up+down).all{it.valid(d.counters)},onClick={save(d.copy(physical=enabled,volumeUp=up.map{it.action()},volumeDown=down.map{it.action()}))}){Text("Save")}},dismissButton={OutlinedButton(onClick=close){Text("Cancel")}})
 }
 
 @Composable private fun BubbleDialog(d:Dashboard,b:Bubble,edit:Boolean,close:()->Unit,save:(Dashboard)->Unit,learning:Boolean,learnedKey:Int?,learn:()->Unit,stopLearning:()->Unit) {
@@ -675,6 +693,8 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
     val textColor=parseRgb(textHex)?:b.textColor
     var actions by remember(b.id){mutableStateOf(b.actions.drafts())}
     var hidden by remember(b.id){mutableStateOf(b.hidden)}
+    var rotation by remember(b.id){mutableFloatStateOf(b.rotation)}
+    var section by remember(b.id){mutableStateOf("Actions")}
     var shortcutText by remember(b.id){mutableStateOf(d.keyAssignments.filterValues{it==b.id}.keys.sorted().joinToString(", "){Shortcuts.label(it)})}
     var physical by remember(b.id){mutableStateOf(d.physical)}
     var replaceConflicts by remember(b.id,shortcutText){mutableStateOf(false)}
@@ -689,9 +709,11 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
     val min=minimum.toLongOrNull();val max=maximum.toLongOrNull()
     val validBounds=(minimum.isBlank()||min!=null)&&(maximum.isBlank()||max!=null)&&(min==null||max==null||min<=max)
     val valid=(!edit || (parseRgb(colorHex)!=null && parseRgb(textHex)!=null)) && when(b.kind){Kind.COUNTER->name.isNotBlank() && value.toLongOrNull()!=null && (!edit || (start.toLongOrNull()!=null && (step.toLongOrNull()?:0)>0 && validBounds)); Kind.BUTTON->actions.all{it.valid(d.counters)} && shortcutsValid; Kind.MENU->true}
-    AlertDialog(onDismissRequest=close,title={Text(if(edit)"Configure bubble" else "Counter value")},text={
-        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            if(b.kind==Kind.COUNTER){
+    AlertDialog(onDismissRequest=close,title={Text(if(edit)if(b.kind==Kind.BUTTON)"Configure button" else "Configure counter" else "Counter value")},text={
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+        if(edit)MenuTabs(if(b.kind==Kind.BUTTON)listOf("Actions","Keys","Appearance","Layout")else listOf("Actions","Appearance","Layout"),section,{if(it!="Keys")stopLearning();section=it})
+        key(section){Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            if(b.kind==Kind.COUNTER && (!edit || section=="Actions")){
                 OutlinedTextField(name,{name=it.take(80)},label={Text("Name")},singleLine=true,enabled=edit)
                 OutlinedTextField(value,{value=it.take(20)},label={Text("Current value")},singleLine=true)
                 if(edit){
@@ -702,14 +724,15 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                     if(!validBounds)Text("Check limits: minimum must not exceed maximum.",color=MaterialTheme.colorScheme.error)
                     Text("Values outside limits are clamped when saved.",fontSize=12.sp)
                 }
-                TextButton(onClick={value=start}){Text("Reset to starting value")}
+                OutlinedButton(onClick={value=start}){Text("Reset to starting value")}
             }
-            if(edit && b.kind==Kind.BUTTON){
+            if(edit && b.kind==Kind.BUTTON && section=="Actions"){
                 OutlinedTextField(name,{name=it.take(32)},label={Text("Label")},singleLine=true)
                 Text("Actions execute in order and undo together.",fontSize=12.sp)
                 ActionEditor(d.counters,actions,{actions=it})
-                HorizontalDivider()
-                Text("Controller & keyboard",fontWeight=FontWeight.Bold)
+            }
+            if(edit && b.kind==Kind.BUTTON && section=="Keys"){
+                MenuHeading("Controller & keyboard")
                 Row(verticalAlignment=Alignment.CenterVertically){Text("Enable physical controls for this dashboard",Modifier.weight(1f));Switch(physical,{physical=it})}
                 Text("Select remote buttons or type comma-separated shortcuts. Modifier combinations are matched exactly.",fontSize=12.sp)
                 PhysicalKeys.quickCodes.chunked(2).forEach{row->
@@ -729,18 +752,21 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                         }else false
                     }else PhysicalKeys.allowed(e.keyCode)
                 }.focusRequester(captureFocus).focusable()){
-                    TextButton(onClick={if(learning)stopLearning()else{keyboard?.hide();learn();captureFocus.requestFocus()}},modifier=Modifier.fillMaxWidth()){Text(if(learning)"Listening… press a key (tap to cancel)" else "Learn a key")}
+                    OutlinedButton(onClick={if(learning)stopLearning()else{keyboard?.hide();learn();captureFocus.requestFocus()}},modifier=Modifier.fillMaxWidth()){Text(if(learning)"Listening… press a key (tap to cancel)" else "Learn a key")}
                 }
-                TextButton(onClick={shortcutText=parsed.values.joinToString(", "){Shortcuts.label(it)}},enabled=parsed.errors.isEmpty()){Text("Format shortcuts")}
+                OutlinedButton(onClick={shortcutText=parsed.values.joinToString(", "){Shortcuts.label(it)}},enabled=parsed.errors.isEmpty()){Text("Format shortcuts")}
                 if(parsed.errors.isNotEmpty())Text("Unrecognized: "+parsed.errors.joinToString(", "),color=MaterialTheme.colorScheme.error,fontSize=12.sp)
                 if(tooMany)Text("Dashboard shortcut limit reached.",color=MaterialTheme.colorScheme.error,fontSize=12.sp)
                 if(conflicts.isNotEmpty())Row(verticalAlignment=Alignment.CenterVertically){Checkbox(replaceConflicts,{replaceConflicts=it});Text("Replace existing assignments for "+conflicts.joinToString(", "){Shortcuts.label(it)},fontSize=12.sp)}
                 Text("Assigned keys run this bubble's actions while the dashboard is locked. Media keys depend on Android routing.",fontSize=12.sp)
             }
-            if(edit){
+            if(edit && section=="Layout"){
+                MenuHeading("Visibility & placement")
                 Row(verticalAlignment=Alignment.CenterVertically){Checkbox(hidden,{hidden=it});Column(Modifier.weight(1f)){Text("Hide bubble");Text("Still works while hidden. Reveal using the eye in the top bar.",fontSize=12.sp)}}
                 Text("Resize and rotate directly on the canvas with two fingers.",fontSize=12.sp)
-                TextButton(onClick={save(d.transformBubble(b.id,b.width,b.height,b.x,b.y,0f))}){Text("Reset rotation")}
+                OutlinedButton(modifier=Modifier.fillMaxWidth(),enabled=rotation!=0f,onClick={rotation=0f}){Text(if(rotation==0f)"Rotation is reset" else "Reset rotation")}
+            }
+            if(edit && section=="Appearance"){
                 Text("Opacity");Slider(opacity,{opacity=it},valueRange=.2f..1f)
                 Text("Text size");Slider(textSize,{textSize=it},valueRange=12f..72f)
                 Row(verticalAlignment=Alignment.CenterVertically){Text("Circular shape",Modifier.weight(1f));Switch(circle,{circle=it})}
@@ -756,16 +782,23 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                 Text("Film border thickness · "+String.format(java.util.Locale.ROOT,"%.1f",borderWidth))
                 Slider(borderWidth,{borderWidth=it},valueRange=0f..4f)
                 Text("Zero hides the border; curved reflections remain.",fontSize=12.sp)
-                if(b.kind!=Kind.MENU){
-                    Text("Layout tools (apply immediately)",fontSize=12.sp)
-                    Row{TextButton(onClick={save(d.layer(b.id,true))}){Text("To front")};TextButton(onClick={save(d.layer(b.id,false))}){Text("To back")}}
-                    TextButton(onClick={save(d.duplicateBubble(b.id))}){Text("Duplicate bubble")}
-                    TextButton(onClick={remove=true}){Text("Remove bubble")}
-                    if(c!=null)TextButton(onClick={removeCounter=true}){Text("Delete counter and assignments",color=MaterialTheme.colorScheme.error)}
-                }
             }
-        }
-    },confirmButton={TextButton(enabled=valid,onClick={
+            if(edit && section=="Layout"){
+                HorizontalDivider()
+                MenuHeading("Layer & duplicate")
+                Text("These actions apply immediately and close the editor. Save other edits first.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    OutlinedButton(modifier=Modifier.weight(1f),onClick={save(d.layer(b.id,true))}){Text("To front")}
+                    OutlinedButton(modifier=Modifier.weight(1f),onClick={save(d.layer(b.id,false))}){Text("To back")}
+                }
+                OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={save(d.duplicateBubble(b.id))}){Text("Duplicate bubble")}
+                HorizontalDivider()
+                MenuHeading("Remove")
+                OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={remove=true}){Text("Remove bubble",color=MaterialTheme.colorScheme.error)}
+                if(c!=null)OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={removeCounter=true}){Text("Delete counter and assignments",color=MaterialTheme.colorScheme.error)}
+            }
+        }}}
+    },confirmButton={Button(enabled=valid,onClick={
         var next=d
         if(c!=null) {
             if(edit){
@@ -774,11 +807,11 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                 next=d.recordValues(d.counters.map{if(it.id==c.id)configured else it},"Manual edit")
             } else next=d.apply(listOf(Action(c.id,Operation.SET,value.toLong())),"Manual edit")
         }
-        if(edit) next=next.copy(bubbles=next.bubbles.map{if(it.id!=b.id)it else it.copy(opacity=opacity,textSize=textSize.toInt(),circle=circle,color=color,textColor=textColor,borderWidth=borderWidth,hidden=hidden,label=if(b.kind==Kind.BUTTON)name else b.label,actions=if(b.kind==Kind.BUTTON)actions.map{it.action()}else b.actions)})
+        if(edit) next=next.copy(bubbles=next.bubbles.map{if(it.id!=b.id)it else it.copy(opacity=opacity,textSize=textSize.toInt(),circle=circle,color=color,textColor=textColor,borderWidth=borderWidth,hidden=hidden,rotation=rotation,label=if(b.kind==Kind.BUTTON)name else b.label,actions=if(b.kind==Kind.BUTTON)actions.map{it.action()}else b.actions)})
         if(edit && b.kind==Kind.BUTTON)next=next.setBubbleKeys(b.id,parsed.values).copy(physical=physical)
         save(next)
-    }){Text("Save")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
-    if(remove || removeCounter)AlertDialog(onDismissRequest={remove=false;removeCounter=false},title={Text(if(removeCounter)"Delete counter?" else "Remove bubble?")},text={Text(if(removeCounter)"This removes the counter and all its assigned actions." else "The counter and its value are retained when removing only its display bubble.")},confirmButton={TextButton(onClick={save(if(removeCounter && c!=null)d.deleteCounter(c.id)else d.removeBubble(b.id))}){Text("Remove")}},dismissButton={TextButton(onClick={remove=false;removeCounter=false}){Text("Cancel")}})
+    }){Text("Save")}},dismissButton={OutlinedButton(onClick=close){Text("Cancel")}})
+    if(remove || removeCounter)AlertDialog(onDismissRequest={remove=false;removeCounter=false},title={Text(if(removeCounter)"Delete counter?" else "Remove bubble?")},text={Text(if(removeCounter)"This removes the counter and all its assigned actions." else "The counter and its value are retained when removing only its display bubble.")},confirmButton={Button(colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error,contentColor=MaterialTheme.colorScheme.onError),onClick={save(if(removeCounter && c!=null)d.deleteCounter(c.id)else d.removeBubble(b.id))}){Text("Remove")}},dismissButton={OutlinedButton(onClick={remove=false;removeCounter=false}){Text("Cancel")}})
 }
 
 @Composable private fun ProfilesDialog(library:ProfileLibrary,close:()->Unit,save:(ProfileLibrary)->Unit){
@@ -793,23 +826,23 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             library.profiles.forEach{p->
                 Row(verticalAlignment=Alignment.CenterVertically){
                     RadioButton(p.id==target,{target=p.id;mode=""})
-                    Column(Modifier.weight(1f).clickable{target=p.id;mode=""}){
+                    OutlinedButton(onClick={target=p.id;mode=""},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=10.dp,vertical=8.dp)){Column(Modifier.fillMaxWidth()){
                         Text(p.name,fontWeight=FontWeight.SemiBold)
                         Text(if(p.id==library.activeId)"Active · ${p.dashboard.counters.size} counters" else "${p.dashboard.counters.size} counters",fontSize=12.sp)
-                    }
+                    }}
                 }
             }
             HorizontalDivider()
-            Row{
-                TextButton(enabled=library.profiles.size<30,onClick={mode="new";name=""}){Text("New")}
-                TextButton(enabled=library.profiles.size<30,onClick={mode="copy";name=(selected.name+" copy").take(80)}){Text("Duplicate")}
-                TextButton(onClick={mode="rename";name=selected.name}){Text("Rename")}
+            Button(modifier=Modifier.fillMaxWidth(),enabled=library.profiles.size<30,onClick={mode="new";name=""}){Text("New profile")}
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                OutlinedButton(modifier=Modifier.weight(1f),enabled=library.profiles.size<30,onClick={mode="copy";name=(selected.name+" copy").take(80)}){Text("Duplicate")}
+                OutlinedButton(modifier=Modifier.weight(1f),onClick={mode="rename";name=selected.name}){Text("Rename")}
             }
             if(mode in listOf("new","copy","rename")){
                 OutlinedTextField(name,{name=it.take(80)},label={Text("Profile name")},singleLine=true)
-                if(mode=="new")Preset.entries.forEach{p->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(preset==p,{preset=p});Column{Text(p.title);Text(p.description,fontSize=12.sp)}}}
+                if(mode=="new")Preset.entries.forEach{p->OutlinedButton(onClick={preset=p},modifier=Modifier.fillMaxWidth()){Column(Modifier.fillMaxWidth()){Text((if(preset==p)"✓ " else "")+p.title,fontWeight=FontWeight.SemiBold);Text(p.description,fontSize=12.sp)}}}
                 if(mode=="copy")Text("Duplicates current values, layout and settings; clears counting history and undo/redo.",fontSize=12.sp)
-                TextButton(enabled=name.isNotBlank(),onClick={
+                OutlinedButton(enabled=name.isNotBlank(),onClick={
                     save(when(mode){
                         "new"->library.add(name,preset.create())
                         "copy"->library.add(name,selected.dashboard.copy(undo=emptyList(),redo=emptyList(),history=emptyList()))
@@ -819,10 +852,10 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             }
             if(mode=="delete"){
                 Text("Permanently delete ${selected.name} and its counts? Export a backup first.",color=MaterialTheme.colorScheme.error)
-                Row{TextButton(onClick={save(library.remove(selected.id))}){Text("Delete profile")};TextButton(onClick={mode=""}){Text("Cancel")}}
-            }else TextButton(enabled=library.profiles.size>1,onClick={mode="delete"}){Text("Delete selected profile",color=MaterialTheme.colorScheme.error)}
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){Button(modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error,contentColor=MaterialTheme.colorScheme.onError),onClick={save(library.remove(selected.id))}){Text("Delete")};OutlinedButton(modifier=Modifier.weight(1f),onClick={mode=""}){Text("Cancel")}}
+            }else OutlinedButton(modifier=Modifier.fillMaxWidth(),enabled=library.profiles.size>1,onClick={mode="delete"}){Text("Delete selected profile",color=MaterialTheme.colorScheme.error)}
         }
-    },confirmButton={TextButton(onClick={save(library.select(target))}){Text("Open selected")}},dismissButton={TextButton(onClick=close){Text("Close")}})
+    },confirmButton={Button(enabled=mode.isEmpty(),onClick={save(library.select(target))}){Text("Open selected")}},dismissButton={OutlinedButton(onClick=close){Text("Close")}})
 }
 
 @Composable private fun UpdateDialog(busy:Boolean,message:String,offer:UpdateOffer?,ready:Boolean,progress:Int,auto:Boolean,setAuto:(Boolean)->Unit,close:()->Unit,check:()->Unit,download:()->Unit,install:()->Unit,settings:()->Unit){
@@ -837,10 +870,10 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                 Text(String.format(java.util.Locale.ROOT,"%.1f MB",offer.size/1_000_000.0))
             }
             if(busy){if(progress>=0)LinearProgressIndicator(progress={progress/100f},modifier=Modifier.fillMaxWidth())else LinearProgressIndicator(Modifier.fillMaxWidth())}
-            if(ready)TextButton(enabled=!busy,onClick=settings){Text("Android install permission settings")}
+            if(ready)OutlinedButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick=settings){Text("Android install permission settings")}
             Text("Updates require Android confirmation. Existing profiles stay in place during an ordinary upgrade.",fontSize=12.sp)
         }
-    },confirmButton={TextButton(enabled=!busy,onClick={if(ready)install()else if(offer!=null)download()else check()}){Text(if(ready)"Install update" else if(offer!=null)"Download" else "Check now")}},dismissButton={TextButton(enabled=!busy,onClick=close){Text("Close")}})
+    },confirmButton={Button(enabled=!busy,onClick={if(ready)install()else if(offer!=null)download()else check()}){Text(if(ready)"Install update" else if(offer!=null)"Download" else "Check now")}},dismissButton={OutlinedButton(enabled=!busy,onClick=close){Text("Close")}})
 }
 
 @Composable private fun HistoryDialog(d:Dashboard,close:()->Unit,clear:()->Unit){
@@ -860,11 +893,11 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             }
             if(confirmClear){
                 Text("Clear recorded history? Counts and undo/redo are not changed.")
-                TextButton(onClick={clear();confirmClear=false}){Text("Clear history")}
-                TextButton(onClick={confirmClear=false}){Text("Cancel")}
-            }else TextButton(enabled=d.history.isNotEmpty(),onClick={confirmClear=true}){Text("Clear recorded history")}
+                Button(modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error,contentColor=MaterialTheme.colorScheme.onError),onClick={clear();confirmClear=false}){Text("Clear history")}
+                OutlinedButton(onClick={confirmClear=false}){Text("Cancel")}
+            }else OutlinedButton(modifier=Modifier.fillMaxWidth(),enabled=d.history.isNotEmpty(),onClick={confirmClear=true}){Text("Clear recorded history")}
         }
-    },confirmButton={TextButton(onClick=close){Text("Done")}})
+    },confirmButton={Button(onClick=close){Text("Done")}})
 }
 
 @Composable private fun GlassTool(symbol:String,label:String,enabled:Boolean,active:Boolean,click:()->Unit){
@@ -910,7 +943,7 @@ private fun parseRgb(value:String):Long? {
     }
     OutlinedTextField(hex,{change(it.take(7))},label={Text("Hex RGB")},singleLine=true,isError=current==null,
         supportingText={if(current==null)Text("Enter six hexadecimal digits, e.g. 175CA7")})
-    TextButton(onClick={sliders=!sliders}){Text(if(sliders)"Hide colour mixer" else "Mix custom colour")}
+    OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={sliders=!sliders}){Text(if(sliders)"Hide colour mixer" else "Mix custom colour")}
     if(sliders){
         val rgb=current?:0xFF175CA7L
         listOf("Red" to 16,"Green" to 8,"Blue" to 0).forEach{(channel,shift)->
@@ -930,4 +963,21 @@ private fun KeyEvent.shortcutValue():Int {
         (if(isCtrlPressed)Shortcuts.CTRL else 0) or (if(isAltPressed)Shortcuts.ALT else 0) or
         (if(isMetaPressed)Shortcuts.META else 0)
     return Shortcuts.pack(keyCode,mask)
+}
+
+@Composable private fun MenuHeading(label:String){
+    Text(label,fontSize=14.sp,fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
+}
+@Composable private fun MenuTabs(items:List<String>,selected:String,choose:(String)->Unit){
+    Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
+        items.chunked(2).forEach{row->
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                row.forEach{label->
+                    if(label==selected)Button(onClick={choose(label)},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){Text(label,fontSize=12.sp,maxLines=1)}
+                    else OutlinedButton(onClick={choose(label)},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){Text(label,fontSize=12.sp,maxLines=1)}
+                }
+                if(row.size==1)Spacer(Modifier.weight(1f))
+            }
+        }
+    }
 }
