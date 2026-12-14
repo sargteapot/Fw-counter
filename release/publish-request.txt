@@ -1,4 +1,3 @@
 owner-confirmed-independent-encrypted-recovery=true
 candidate-run=49256709869
-2026-12-14: first signed public alpha, owner confirmed separate recovery backup and password. Candidate passed build, tests, lint, package and permanent signer verification.
-Retry after correcting push-event request detection; previous signed run 49257173649 skipped publication.
+2026-12-14: next feature alpha — multi-target actions, volume mappings, configurable limits and step, duplication, layering, hidden display recovery, snap and background themes. Publish only if release tests, lint, nondebuggable package and original permanent signer checks pass.
