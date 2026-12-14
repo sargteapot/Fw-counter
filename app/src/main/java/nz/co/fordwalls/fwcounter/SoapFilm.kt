@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
  * Thin-film-inspired surface. All brushes and reflection paths are cached at
  * the measured size. No bitmap, shader dependency, blur or continuous animation.
  */
-internal fun Modifier.soapFilm(tint:Color,opacity:Float,round:Boolean,editing:Boolean,contact:()->Offset,depth:()->Float)=drawWithCache {
+internal fun Modifier.soapFilm(tint:Color,opacity:Float,round:Boolean,editing:Boolean,contact:()->Offset,depth:()->Float,borderWidth:Float=1.2f)=drawWithCache {
     val w=size.width
     val h=size.height
     val short=minOf(w,h)
@@ -75,6 +75,7 @@ internal fun Modifier.soapFilm(tint:Color,opacity:Float,round:Boolean,editing:Bo
         0f to Color.Transparent,.45f to film(pink,.62f),.75f to film(cyan,.40f),1f to Color.Transparent,
         start=Offset(w*.95f,h*.57f),end=Offset(w*.53f,h*.97f))
     val rim=1.2.dp.toPx().coerceAtMost(short*.05f)
+    val edgeWidth=borderWidth.dp.toPx().coerceAtMost(short*.08f)
     fun insetSize(inset:Float)=Size((w-2*inset).coerceAtLeast(0f),(h-2*inset).coerceAtLeast(0f))
     // The dent is a local optical displacement, not a layout transform.
     // The rest of the film and the exterior rim stay at the measured size.
@@ -92,12 +93,14 @@ internal fun Modifier.soapFilm(tint:Color,opacity:Float,round:Boolean,editing:Bo
             drawRoundRect(upper,cornerRadius=cr)
             drawRoundRect(lower,cornerRadius=cr)
             // Broad soft optical rim beneath the very thin interference edge.
-            val soft=rim*2.2f
-            drawRoundRect(inner,topLeft=Offset(soft,soft),size=insetSize(soft),
-                cornerRadius=CornerRadius((radius-soft).coerceAtLeast(0f)),style=Stroke(rim*3.3f))
-            val edge=rim*.8f
-            drawRoundRect(interference,topLeft=Offset(edge,edge),size=insetSize(edge),
-                cornerRadius=CornerRadius((radius-edge).coerceAtLeast(0f)),style=Stroke(rim))
+            if(edgeWidth>0f){
+                val soft=edgeWidth*2.2f
+                drawRoundRect(inner,topLeft=Offset(soft,soft),size=insetSize(soft),
+                    cornerRadius=CornerRadius((radius-soft).coerceAtLeast(0f)),style=Stroke(edgeWidth*3.3f))
+                val edge=edgeWidth*.8f
+                drawRoundRect(interference,topLeft=Offset(edge,edge),size=insetSize(edge),
+                    cornerRadius=CornerRadius((radius-edge).coerceAtLeast(0f)),style=Stroke(edgeWidth))
+            }
             val raw=contact()
             val strength=depth().coerceIn(-.16f,1f)
             if(raw.isSpecified && kotlin.math.abs(strength)>.005f && !editing){

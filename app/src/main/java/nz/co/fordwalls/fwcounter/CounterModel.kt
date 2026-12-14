@@ -19,10 +19,11 @@ fun newId() = UUID.randomUUID().toString()
     val id: String = newId(), val kind: Kind, val counterId: String? = null,
     val label: String = "", val actions: List<Action> = emptyList(),
     val x: Float = 0.5f, val y: Float = 0.5f, val width: Int = 104, val height: Int = 72,
-    val color: Long = 0xFF175CA7, val opacity: Float = 1f, val textSize: Int = 26, val circle: Boolean = false
+    val color: Long = 0xFF175CA7, val opacity: Float = 1f, val textSize: Int = 26, val circle: Boolean = false,
+    val textColor:Long = 0xFFFFFFFF, val borderWidth:Float = 1.2f
 ) {
     init { require(x in 0f..1f && y in 0f..1f && width in 48..400 && height in 48..400 &&
-        opacity in 0.2f..1f && textSize in 12..72) }
+        opacity in 0.2f..1f && textSize in 12..72 && textColor in 0xFF000000L..0xFFFFFFFFL && borderWidth in 0f..4f) }
 }
 @Serializable data class CountChange(val name:String,val before:Long,val after:Long)
 @Serializable data class CountEvent(val at:Long,val source:String,val changes:List<CountChange>)
@@ -86,6 +87,10 @@ fun newId() = UUID.randomUUID().toString()
         return if(snap) kotlin.math.round(clamped*20f)/20f else clamped
     }
     fun move(id: String, x: Float, y: Float) = copy(bubbles = bubbles.map { if(it.id == id) it.copy(x=position(x), y=position(y)) else it })
+    fun resizeBubble(id:String,width:Int,height:Int,x:Float,y:Float):Dashboard =
+        copy(bubbles=bubbles.map{b->if(b.id==id && b.kind!=Kind.MENU)b.copy(
+            width=width.coerceIn(48,400),height=height.coerceIn(48,400),
+            x=x.coerceIn(0f,1f),y=y.coerceIn(0f,1f))else b})
     fun duplicateBubble(id:String):Dashboard {
         val b=bubbles.find{it.id==id && it.kind!=Kind.MENU} ?: return this
         return copy(bubbles=bubbles+b.copy(id=newId(),x=position(if(b.x>.9f)b.x-.1f else b.x+.08f),y=position(if(b.y>.9f)b.y-.1f else b.y+.08f)))

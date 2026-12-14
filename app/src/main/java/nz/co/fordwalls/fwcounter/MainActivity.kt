@@ -23,6 +23,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.geometry.Offset
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
@@ -295,7 +296,7 @@ class MainActivity : ComponentActivity() {
             GlassTool(if(edit)"✓" else "✎",if(edit)"Lock layout" else "Edit layout",true,edit){setEdit(!edit)}
             GlassTool("☰",if(updateAvailable)"Menu, update available" else "Menu",true,updateAvailable){menu=true}
         }
-        if(edit) Text("EDIT MODE · Drag to move · Tap to customize",color=accent,fontSize=11.sp,modifier=Modifier.padding(horizontal=16.dp,vertical=3.dp))
+        if(edit) Text("EDIT · Drag to move · ↘ resize · Tap to customize",color=accent,fontSize=11.sp,modifier=Modifier.padding(horizontal=16.dp,vertical=3.dp))
         if(error!=null) Text(error,color=Color(0xFFFFA8A8),modifier=Modifier.padding(12.dp))
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal=6.dp,vertical=3.dp)) {
             val density=LocalDensity.current
@@ -303,8 +304,10 @@ class MainActivity : ComponentActivity() {
             val availableH=maxHeight
             d.bubbles.filter{it.kind!=Kind.MENU}.forEachIndexed { index,b ->
                 key(b.id) {
-                    val w=b.width.dp.coerceAtMost(availableW)
-                    val h=b.height.dp.coerceAtMost(availableH)
+                    var draftW by remember(b.width,edit){mutableFloatStateOf(b.width.toFloat())}
+                    var draftH by remember(b.height,edit){mutableFloatStateOf(b.height.toFloat())}
+                    val w=draftW.dp.coerceAtMost(availableW)
+                    val h=draftH.dp.coerceAtMost(availableH)
                     val travelX=(availableW-w).coerceAtLeast(0.dp)
                     val travelY=(availableH-h).coerceAtLeast(0.dp)
                     val px=with(density){travelX.toPx()}; val py=with(density){travelY.toPx()}
@@ -312,6 +315,7 @@ class MainActivity : ComponentActivity() {
                     var dragY by remember(b.y,edit) { mutableFloatStateOf(b.y) }
                     val shape=if(b.circle) CircleShape else RoundedCornerShape((minOf(b.width,b.height)*.32f).coerceIn(16f,36f).dp)
                     val base=Color(b.color.toInt())
+                    val ink=Color(b.textColor.toInt())
                     val interaction=remember{MutableInteractionSource()}
                     val dentDepth=remember{Animatable(0f)}
                     var contact by remember{mutableStateOf(Offset.Unspecified)}
@@ -360,7 +364,7 @@ class MainActivity : ComponentActivity() {
                             Kind.BUTTON -> { if(count(current,b.actions,b.label.ifBlank{"Button"}) && current.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
                         }
                     }
-                    Box(Modifier.zIndex(index.toFloat())
+                    Box(Modifier.zIndex(index*2f)
                         .offset { IntOffset((px*dragX).toInt(),(py*dragY).toInt()) }.size(w,h)
                         .then(if(edit) Modifier.pointerInput(b.id,px,py) {
                             detectDragGestures(onDragEnd={latestSave(latest.move(b.id,dragX,dragY))},onDragCancel={
@@ -372,15 +376,60 @@ class MainActivity : ComponentActivity() {
                             }
                         } else Modifier)
                         .clickable(interactionSource=interaction,indication=null,onClick=action)
-                        .then(if(d.glass)Modifier.soapFilm(base,b.opacity,b.circle,edit,{contact},{dentDepth.value}) else Modifier
+                        .then(if(d.glass)Modifier.soapFilm(base,b.opacity,b.circle,edit,{contact},{dentDepth.value},b.borderWidth) else Modifier
                             .shadow(if(edit)2.dp else 4.dp,shape,clip=false)
                             .clip(shape).background(base.copy(alpha=b.opacity))
-                            .border(1.dp,Color.White.copy(alpha=if(edit).8f else .15f*b.opacity),shape))
+                            .then(if(edit || b.borderWidth>0f)Modifier.border(if(edit)1.dp else b.borderWidth.dp,Color.White.copy(alpha=if(edit).8f else .15f*b.opacity),shape)else Modifier))
                         ,contentAlignment=Alignment.Center) {
                         Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(4.dp)) {
-                            if(b.kind==Kind.COUNTER) Text(d.counters.find{it.id==b.counterId}?.name ?: "",color=Color.White,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                            Text(content,color=Color.White,fontSize=b.textSize.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,style=LocalTextStyle.current.copy(shadow=androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha=.45f),androidx.compose.ui.geometry.Offset(0f,1f),3f)))
+                            if(b.kind==Kind.COUNTER) Text(d.counters.find{it.id==b.counterId}?.name ?: "",color=ink,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text(content,color=ink,fontSize=b.textSize.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,style=LocalTextStyle.current.copy(shadow=androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha=.45f),androidx.compose.ui.geometry.Offset(0f,1f),3f)))
                         }
+                    }
+                    if(edit && availableW>=48.dp && availableH>=48.dp){
+                        // Separate overlay: resizing does not compete with the bubble's move/click gesture.
+                        val handle=32.dp
+                        var anchorX by remember{mutableFloatStateOf(0f)}
+                        var anchorY by remember{mutableFloatStateOf(0f)}
+                        val handleX=travelX*dragX+w-handle
+                        val handleY=travelY*dragY+h-handle
+                        Box(Modifier.zIndex(index*2f+1f)
+                            .offset{IntOffset(with(density){handleX.toPx()}.roundToInt(),with(density){handleY.toPx()}.roundToInt())}
+                            .size(handle)
+                            .pointerInput(b.id,availableW,availableH,edit){
+                                detectDragGestures(onDragStart={
+                                    anchorX=(availableW.value-draftW.coerceAtMost(availableW.value))*dragX
+                                    anchorY=(availableH.value-draftH.coerceAtMost(availableH.value))*dragY
+                                    draftW=draftW.coerceAtMost(availableW.value)
+                                    draftH=draftH.coerceAtMost(availableH.value)
+                                },onDragEnd={
+                                    val finalW=draftW.roundToInt().coerceIn(48,400)
+                                    val finalH=draftH.roundToInt().coerceIn(48,400)
+                                    val tx=(availableW.value-finalW).coerceAtLeast(0f)
+                                    val ty=(availableH.value-finalH).coerceAtLeast(0f)
+                                    val nx=if(tx>0f)(anchorX/tx).coerceIn(0f,1f) else 0f
+                                    val ny=if(ty>0f)(anchorY/ty).coerceIn(0f,1f) else 0f
+                                    if(!latestSave(latest.resizeBubble(b.id,finalW,finalH,nx,ny))){
+                                        draftW=b.width.toFloat();draftH=b.height.toFloat();dragX=b.x;dragY=b.y
+                                    }else{draftW=finalW.toFloat();draftH=finalH.toFloat();dragX=nx;dragY=ny}
+                                },onDragCancel={
+                                    draftW=b.width.toFloat();draftH=b.height.toFloat();dragX=b.x;dragY=b.y
+                                }){change,delta->
+                                    change.consume()
+                                    val maxW=(availableW.value-anchorX).coerceIn(48f,400f)
+                                    val maxH=(availableH.value-anchorY).coerceIn(48f,400f)
+                                    draftW=(draftW+with(density){delta.x.toDp().value}).coerceIn(48f,maxW)
+                                    draftH=(draftH+with(density){delta.y.toDp().value}).coerceIn(48f,maxH)
+                                    val tx=(availableW.value-draftW).coerceAtLeast(0f)
+                                    val ty=(availableH.value-draftH).coerceAtLeast(0f)
+                                    dragX=if(tx>0f)(anchorX/tx).coerceIn(0f,1f)else 0f
+                                    dragY=if(ty>0f)(anchorY/ty).coerceIn(0f,1f)else 0f
+                                }
+                            }
+                            .semantics{contentDescription="Drag to resize bubble"}
+                            .padding(3.dp).clip(CircleShape)
+                            .background(Color(0xE627486A)).border(1.dp,Color.White.copy(alpha=.8f),CircleShape),
+                            contentAlignment=Alignment.Center){Text("↘",fontSize=17.sp,color=Color.White)}
                     }
                 }
             }
@@ -504,13 +553,17 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
     var opacity by remember(b.id){mutableFloatStateOf(b.opacity)}
     var textSize by remember(b.id){mutableFloatStateOf(b.textSize.toFloat())}
     var circle by remember(b.id){mutableStateOf(b.circle)}
-    var color by remember(b.id){mutableLongStateOf(b.color)}
+    var colorHex by remember(b.id){mutableStateOf(rgbHex(b.color))}
+    var textHex by remember(b.id){mutableStateOf(rgbHex(b.textColor))}
+    var borderWidth by remember(b.id){mutableFloatStateOf(b.borderWidth)}
+    val color=parseRgb(colorHex)?:b.color
+    val textColor=parseRgb(textHex)?:b.textColor
     var actions by remember(b.id){mutableStateOf(b.actions.drafts())}
     var remove by remember{mutableStateOf(false)}
     var removeCounter by remember{mutableStateOf(false)}
     val min=minimum.toLongOrNull();val max=maximum.toLongOrNull()
     val validBounds=(minimum.isBlank()||min!=null)&&(maximum.isBlank()||max!=null)&&(min==null||max==null||min<=max)
-    val valid=when(b.kind){Kind.COUNTER->name.isNotBlank() && value.toLongOrNull()!=null && (!edit || (start.toLongOrNull()!=null && (step.toLongOrNull()?:0)>0 && validBounds)); Kind.BUTTON->actions.all{it.valid(d.counters)}; Kind.MENU->true}
+    val valid=(!edit || (parseRgb(colorHex)!=null && parseRgb(textHex)!=null)) && when(b.kind){Kind.COUNTER->name.isNotBlank() && value.toLongOrNull()!=null && (!edit || (start.toLongOrNull()!=null && (step.toLongOrNull()?:0)>0 && validBounds)); Kind.BUTTON->actions.all{it.valid(d.counters)}; Kind.MENU->true}
     AlertDialog(onDismissRequest=close,title={Text(if(edit)"Configure bubble" else "Counter value")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             if(b.kind==Kind.COUNTER){
@@ -537,7 +590,18 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                 Text("Opacity");Slider(opacity,{opacity=it},valueRange=.2f..1f)
                 Text("Text size");Slider(textSize,{textSize=it},valueRange=12f..72f)
                 Row(verticalAlignment=Alignment.CenterVertically){Text("Circular shape",Modifier.weight(1f));Switch(circle,{circle=it})}
-                Row{listOf(0xFF175CA7,0xFFAD303C,0xFF1D3049,0xFF121212,0xFF247B58).forEach{v->Box(Modifier.padding(3.dp).size(34.dp).clip(CircleShape).background(Color(v.toInt())).clickable{color=v},contentAlignment=Alignment.Center){if(color==v)Text("✓",color=Color.White)}}}
+                Text("Appearance",fontWeight=FontWeight.Bold)
+                Box(Modifier.fillMaxWidth().height(92.dp).background(Color(0xFF172B46),RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){
+                    Box(Modifier.size(140.dp,76.dp).then(if(d.glass)Modifier.soapFilm(Color(color.toInt()),opacity,circle,false,{Offset.Unspecified},{0f},borderWidth)
+                        else Modifier.clip(if(circle)CircleShape else RoundedCornerShape(22.dp)).background(Color(color.toInt()).copy(alpha=opacity)),contentAlignment=Alignment.Center){
+                        Text(if(b.kind==Kind.COUNTER)value.ifBlank{"0"}else name.ifBlank{"+"},color=Color(textColor.toInt()),fontSize=textSize.coerceIn(12f,38f).sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
+                }
+                BubbleColorEditor("Bubble tint",colorHex,{colorHex=it},listOf(0xFF175CA7,0xFFAD303C,0xFF1D3049,0xFF247B58,0xFF8150B8,0xFF121212))
+                BubbleColorEditor("Text colour",textHex,{textHex=it},listOf(0xFFFFFFFF,0xFFB9DCFF,0xFFFFB3CE,0xFF9DF1D1,0xFFFFE4A6,0xFF131B26))
+                Text("Film border thickness · "+String.format(java.util.Locale.ROOT,"%.1f",borderWidth))
+                Slider(borderWidth,{borderWidth=it},valueRange=0f..4f)
+                Text("Zero hides the border; curved reflections remain.",fontSize=12.sp)
                 if(b.kind!=Kind.MENU){
                     Text("Layout tools (apply immediately)",fontSize=12.sp)
                     Row{TextButton(onClick={save(d.layer(b.id,true))}){Text("To front")};TextButton(onClick={save(d.layer(b.id,false))}){Text("To back")}}
@@ -556,7 +620,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                 next=d.recordValues(d.counters.map{if(it.id==c.id)configured else it},"Manual edit")
             } else next=d.apply(listOf(Action(c.id,Operation.SET,value.toLong())),"Manual edit")
         }
-        if(edit) next=next.copy(bubbles=next.bubbles.map{if(it.id!=b.id)it else it.copy(width=width.toInt(),height=height.toInt(),opacity=opacity,textSize=textSize.toInt(),circle=circle,color=color,label=if(b.kind==Kind.BUTTON)name else b.label,actions=if(b.kind==Kind.BUTTON)actions.map{it.action()}else b.actions)})
+        if(edit) next=next.copy(bubbles=next.bubbles.map{if(it.id!=b.id)it else it.copy(width=width.toInt(),height=height.toInt(),opacity=opacity,textSize=textSize.toInt(),circle=circle,color=color,textColor=textColor,borderWidth=borderWidth,label=if(b.kind==Kind.BUTTON)name else b.label,actions=if(b.kind==Kind.BUTTON)actions.map{it.action()}else b.actions)})
         save(next)
     }){Text("Save")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
     if(remove || removeCounter)AlertDialog(onDismissRequest={remove=false;removeCounter=false},title={Text(if(removeCounter)"Delete counter?" else "Remove bubble?")},text={Text(if(removeCounter)"This removes the counter and all its assigned actions." else "The counter and its value are retained when removing only its display bubble.")},confirmButton={TextButton(onClick={save(if(removeCounter && c!=null)d.deleteCounter(c.id)else d.removeBubble(b.id))}){Text("Remove")}},dismissButton={TextButton(onClick={remove=false;removeCounter=false}){Text("Cancel")}})
@@ -656,5 +720,40 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
         .clickable(enabled=enabled,onClick=click)
         .semantics{contentDescription=label},contentAlignment=Alignment.Center){
         Text(symbol,color=Color.White.copy(alpha=if(enabled)1f else .32f),fontSize=19.sp,fontWeight=FontWeight.Medium)
+    }
+}
+
+private fun rgbHex(value:Long)=String.format(java.util.Locale.ROOT,"%06X",value and 0xFFFFFFL)
+private fun parseRgb(value:String):Long? {
+    val s=value.removePrefix("#")
+    if(!s.matches(Regex("[0-9a-fA-F]{6}")))return null
+    return s.toLong(16) or 0xFF000000L
+}
+@Composable private fun BubbleColorEditor(label:String,hex:String,change:(String)->Unit,palette:List<Long>){
+    var sliders by remember{mutableStateOf(false)}
+    val current=parseRgb(hex)
+    Text(label,fontWeight=FontWeight.SemiBold)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
+        palette.forEach{v->
+            Box(Modifier.size(32.dp).clip(CircleShape).background(Color(v.toInt()))
+                .border(if(current==v)2.dp else 1.dp,Color.White.copy(alpha=if(current==v)1f else .3f),CircleShape)
+                .clickable{change(rgbHex(v))},contentAlignment=Alignment.Center){
+                if(current==v)Text("✓",color=if(v==0xFFFFFFFFL)Color.Black else Color.White)
+            }
+        }
+    }
+    OutlinedTextField(hex,{change(it.take(7))},label={Text("Hex RGB")},singleLine=true,isError=current==null,
+        supportingText={if(current==null)Text("Enter six hexadecimal digits, e.g. 175CA7")})
+    TextButton(onClick={sliders=!sliders}){Text(if(sliders)"Hide colour mixer" else "Mix custom colour")}
+    if(sliders){
+        val rgb=current?:0xFF175CA7L
+        listOf("Red" to 16,"Green" to 8,"Blue" to 0).forEach{(channel,shift)->
+            val level=((rgb shr shift) and 255).toFloat()
+            Text(channel)
+            Slider(level,{v->
+                val mask=255L shl shift
+                change(rgbHex((rgb and mask.inv()) or (v.roundToInt().toLong() shl shift)))
+            },valueRange=0f..255f)
+        }
     }
 }

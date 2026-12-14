@@ -99,4 +99,19 @@ class CounterModelTest {
         assertEquals(configured,Json.decodeFromString<Dashboard>(Json.encodeToString(configured)))
         assertEquals(old.bubbles,configured.bubbles)
     }
+    @Test fun directResizePreservesCountAndAppearance(){
+        val d=Dashboard.starter()
+        val b=d.bubbles.first()
+        val n=d.resizeBubble(b.id,999,20,.25f,.4f)
+        val resized=n.bubbles.first()
+        assertEquals(400,resized.width)
+        assertEquals(48,resized.height)
+        assertEquals(.25f,resized.x,.001f)
+        assertEquals(.4f,resized.y,.001f)
+        assertEquals(d.counters,n.counters)
+        assertEquals(b.actions,resized.actions)
+        assertEquals(d,d.resizeBubble(d.bubbles.last().id,100,100,0f,0f))
+        val colored=resized.copy(textColor=0xFF123456,borderWidth=0f)
+        assertEquals(colored,Json.decodeFromString<Bubble>(Json.encodeToString(colored)))
+    }
 }
