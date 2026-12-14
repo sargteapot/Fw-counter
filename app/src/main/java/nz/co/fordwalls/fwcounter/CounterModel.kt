@@ -14,7 +14,7 @@ fun newId() = UUID.randomUUID().toString()
 }
 @Serializable enum class Kind { COUNTER, BUTTON, MENU }
 @Serializable enum class Operation { ADD, SET, RESET }
-@Serializable data class Action(val counterId: String, val operation: Operation = Operation.ADD, val amount: Long = 1)
+@Serializable data class Action(val counterId: String, val operation: Operation = Operation.ADD, val amount: Long = 1, val useStep: Boolean = false)
 @Serializable data class Bubble(
     val id: String = newId(), val kind: Kind, val counterId: String? = null,
     val label: String = "", val actions: List<Action> = emptyList(),
@@ -27,10 +27,11 @@ fun newId() = UUID.randomUUID().toString()
 @Serializable data class Dashboard(
     val schema: Int = 1, val counters: List<Counter>, val bubbles: List<Bubble>,
     val undo: List<Map<String, Long>> = emptyList(), val haptics: Boolean = true,
-    val physical: Boolean = false, val volumeUp: List<Action> = emptyList(), val volumeDown: List<Action> = emptyList()
+    val physical: Boolean = false, val volumeUp: List<Action> = emptyList(), val volumeDown: List<Action> = emptyList(),
+    val snap: Boolean = false, val theme: String = "Falcon"
 ) {
     init {
-        require(schema == 1 && counters.map { it.id }.distinct().size == counters.size &&
+        require(theme in listOf("Falcon", "Mustang", "Midnight") && schema == 1 && counters.map { it.id }.distinct().size == counters.size &&
             bubbles.map { it.id }.distinct().size == bubbles.size && bubbles.count { it.kind == Kind.MENU } == 1)
         val ids = counters.map { it.id }.toSet()
         require(bubbles.all { b -> (b.kind != Kind.COUNTER || b.counterId in ids) && b.actions.all { it.counterId in ids } })
@@ -41,11 +42,12 @@ fun newId() = UUID.randomUUID().toString()
         val next = actions.fold(counters) { all, a ->
             all.map { c ->
                 if (c.id != a.counterId) c else {
+                    val delta = if(a.useStep) (if(a.amount < 0) -c.step else c.step) else a.amount
                     val raw = when(a.operation) {
                         Operation.RESET -> c.start
                         Operation.SET -> a.amount
-                        Operation.ADD -> try { Math.addExact(c.value, a.amount) } catch (_: ArithmeticException) {
-                            if (a.amount > 0) Long.MAX_VALUE else Long.MIN_VALUE
+                        Operation.ADD -> try { Math.addExact(c.value, delta) } catch (_: ArithmeticException) {
+                            if (delta > 0) Long.MAX_VALUE else Long.MIN_VALUE
                         }
                     }
                     c.copy(value = c.clamp(raw))
@@ -58,7 +60,21 @@ fun newId() = UUID.randomUUID().toString()
         val old = undo.lastOrNull() ?: return this
         return copy(counters = counters.map { c -> c.copy(value = c.clamp(old[c.id] ?: c.value)) }, undo = undo.dropLast(1))
     }
-    fun move(id: String, x: Float, y: Float) = copy(bubbles = bubbles.map { if(it.id == id) it.copy(x=x.coerceIn(0f,1f), y=y.coerceIn(0f,1f)) else it })
+    private fun position(v: Float): Float {
+        val clamped=v.coerceIn(0f,1f)
+        return if(snap) kotlin.math.round(clamped*20f)/20f else clamped
+    }
+    fun move(id: String, x: Float, y: Float) = copy(bubbles = bubbles.map { if(it.id == id) it.copy(x=position(x), y=position(y)) else it })
+    fun duplicateBubble(id:String):Dashboard {
+        val b=bubbles.find{it.id==id && it.kind!=Kind.MENU} ?: return this
+        return copy(bubbles=bubbles+b.copy(id=newId(),x=position(if(b.x>.9f)b.x-.1f else b.x+.08f),y=position(if(b.y>.9f)b.y-.1f else b.y+.08f)))
+    }
+    fun removeBubble(id:String):Dashboard = copy(bubbles=bubbles.filterNot{it.id==id && it.kind!=Kind.MENU})
+    fun layer(id:String,front:Boolean):Dashboard {
+        val b=bubbles.find{it.id==id && it.kind!=Kind.MENU} ?: return this
+        val rest=bubbles.filterNot{it.id==id}
+        return copy(bubbles=if(front)rest+b else listOf(b)+rest)
+    }
     fun addCounter(name: String): Dashboard {
         val c = Counter(name=name)
         return copy(counters=counters+c, bubbles=bubbles+Bubble(kind=Kind.COUNTER,counterId=c.id,x=.5f,y=.2f,width=180,height=100,color=0xFF1D3049))
