@@ -33,10 +33,11 @@ fun newId() = UUID.randomUUID().toString()
     val physical: Boolean = false, val volumeUp: List<Action> = emptyList(), val volumeDown: List<Action> = emptyList(),
     val snap: Boolean = false, val theme: String = "Falcon",
     val sound: Boolean = false, val soundStyle: String = "Click", val soundVolume: Int = 45,
-    val redo:List<Map<String,Long>> = emptyList(), val history:List<CountEvent> = emptyList(), val glass:Boolean = true, val squish:Boolean = true
+    val redo:List<Map<String,Long>> = emptyList(), val history:List<CountEvent> = emptyList(), val glass:Boolean = true, val squish:Boolean = true,
+    val magnets:Boolean = true, val snapAngle:Boolean = true, val magnetStrength:Int = 8
 ) {
     init {
-        require(soundStyle in listOf("Click","Beep","Chime") && soundVolume in 0..100 && theme in listOf("Falcon", "Mustang", "Midnight") && schema == 1 && counters.map { it.id }.distinct().size == counters.size &&
+        require(magnetStrength in 3..20 && soundStyle in listOf("Click","Beep","Chime") && soundVolume in 0..100 && theme in listOf("Falcon", "Mustang", "Midnight") && schema == 1 && counters.map { it.id }.distinct().size == counters.size &&
             bubbles.map { it.id }.distinct().size == bubbles.size && bubbles.count { it.kind == Kind.MENU } == 1)
         val ids = counters.map { it.id }.toSet()
         require(bubbles.all { b -> (b.kind != Kind.COUNTER || b.counterId in ids) && b.actions.all { it.counterId in ids } })

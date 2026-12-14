@@ -16,6 +16,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -305,6 +306,7 @@ class MainActivity : ComponentActivity() {
         if(edit) Text("EDIT · Drag · Pinch · Twist · Tap for settings",color=accent,fontSize=11.sp,modifier=Modifier.padding(horizontal=16.dp,vertical=3.dp))
         if(error!=null) Text(error,color=Color(0xFFFFA8A8),modifier=Modifier.padding(12.dp))
         var gesturePose by remember(edit){mutableStateOf<BubblePose?>(null)}
+        var alignment by remember(edit){mutableStateOf<Alignment?>(null)}
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal=6.dp,vertical=3.dp)) {
             val density=LocalDensity.current
             val availableW=maxWidth
@@ -319,6 +321,7 @@ class MainActivity : ComponentActivity() {
                     down.consume()
                     var pose=BubblePose.from(target,cw,ch)
                     var moved=false
+                    var hasTwisted=false
                     var accumulated=Offset.Zero
                     var canceled=false
                     try{
@@ -327,6 +330,8 @@ class MainActivity : ComponentActivity() {
                             if(event.changes.any{it.isConsumed}){canceled=true;break}
                             val pan=event.calculatePan()
                             val multi=event.changes.count{it.pressed}>1
+                            val turn=if(multi)event.calculateRotation()else 0f
+                            if(kotlin.math.abs(turn)>.01f)hasTwisted=true
                             accumulated+=pan
                             if(!moved && (multi||accumulated.getDistance()>viewConfiguration.touchSlop))moved=true
                             if(moved){
@@ -334,22 +339,34 @@ class MainActivity : ComponentActivity() {
                                 if(focus.x.isFinite()&&focus.y.isFinite()){
                                     pose=pose.gesture(with(density){focus.x.toDp().value},with(density){focus.y.toDp().value},
                                         with(density){pan.x.toDp().value},with(density){pan.y.toDp().value},
-                                        if(multi)event.calculateZoom()else 1f,if(multi)event.calculateRotation()else 0f,cw,ch)
-                                    gesturePose=pose
+                                        if(multi)event.calculateZoom()else 1f,turn,cw,ch)
+                                    val settings=latest
+                                    val snap=if(settings.magnets)pose.magnetize(settings.bubbles.filter{it.kind!=Kind.MENU && it.id!=target.id}.map{BubblePose.from(it,cw,ch)},cw,ch,settings.magnetStrength.toFloat(),settings.snapAngle && hasTwisted)else Alignment(pose)
+                                    alignment=snap
+                                    gesturePose=snap.pose
                                 }
                             }
                             event.changes.forEach{it.consume()}
                         }while(event.changes.any{it.pressed})
                         if(!canceled){
                             if(moved){
-                                val sized=pose.copy(width=pose.width.roundToInt().toFloat(),height=pose.height.roundToInt().toFloat())
-                                val rounded=if(latest.snap)sized.snapPosition(cw,ch)else sized
+                                val finalPose=gesturePose?:pose
+                                val sized=finalPose.copy(width=finalPose.width.roundToInt().toFloat(),height=finalPose.height.roundToInt().toFloat()).bounded(cw,ch)
+                                val rounded=if(latest.snap && !latest.magnets)sized.snapPosition(cw,ch)else sized
                                 latestSave(latest.transformBubble(target.id,rounded.width.toInt(),rounded.height.toInt(),rounded.x(cw),rounded.y(ch),rounded.angle))
                             }else selected=target.id
                         }
-                    }finally{gesturePose=null}
+                    }finally{gesturePose=null;alignment=null}
                 }
             }else Modifier)){
+            if(edit && d.magnets && alignment!=null){
+                Canvas(Modifier.fillMaxSize().zIndex(10000f)){
+                    val active=alignment
+                    val guide=accent.copy(alpha=.60f)
+                    active?.guideX?.let{x->val p=x.dp.toPx();drawLine(guide,Offset(p,0f),Offset(p,size.height),strokeWidth=1.dp.toPx())}
+                    active?.guideY?.let{y->val p=y.dp.toPx();drawLine(guide,Offset(0f,p),Offset(size.width,p),strokeWidth=1.dp.toPx())}
+                }
+            }
             d.bubbles.filter{it.kind!=Kind.MENU}.forEachIndexed { index,b ->
                 key(b.id) {
                     val pose=gesturePose?.takeIf{it.id==b.id}?:BubblePose.from(b,cw,ch)
@@ -448,7 +465,15 @@ class MainActivity : ComponentActivity() {
                 var loudness by remember(d.soundVolume){mutableFloatStateOf(d.soundVolume.toFloat())}
                 Slider(loudness,{loudness=it},onValueChangeFinished={save(latest.copy(soundVolume=loudness.toInt()))},valueRange=0f..100f)
             }
-            Row(verticalAlignment=Alignment.CenterVertically){Text("Snap positions",Modifier.weight(1f));Switch(d.snap,{save(latest.copy(snap=it))})}
+            Text("Layout alignment",fontWeight=FontWeight.Bold)
+            Row(verticalAlignment=Alignment.CenterVertically){Text("Magnetic alignment",Modifier.weight(1f));Switch(d.magnets,{save(latest.copy(magnets=it))})}
+            if(d.magnets){
+                Text("Snap nearby edges and centres; drag away to release.",fontSize=12.sp)
+                var strength by remember(d.magnetStrength){mutableFloatStateOf(d.magnetStrength.toFloat())}
+                Text("Magnet range")
+                Slider(strength,{strength=it},onValueChangeFinished={save(latest.copy(magnetStrength=strength.roundToInt()))},valueRange=3f..20f)
+                Row(verticalAlignment=Alignment.CenterVertically){Text("Snap rotation near 15°",Modifier.weight(1f));Switch(d.snapAngle,{save(latest.copy(snapAngle=it))})}
+            }else Row(verticalAlignment=Alignment.CenterVertically){Text("Snap to position grid",Modifier.weight(1f));Switch(d.snap,{save(latest.copy(snap=it))})}
             Text("Dashboard theme")
             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Falcon","Mustang","Midnight").forEach{theme->FilterChip(d.theme==theme,{save(latest.copy(theme=theme))},{Text(theme,fontSize=11.sp)},modifier=Modifier.weight(1f))}}
             TextButton(onClick={menu=false;volume=true}){Text("Volume button controls")}

@@ -127,4 +127,20 @@ class CounterModelTest {
         assertEquals(-90f,normalizeAngle(270f),.001f)
         assertEquals(n,Json.decodeFromString<Dashboard>(Json.encodeToString(n)))
     }
+    @Test fun magneticAlignmentIsLocalAndOptional(){
+        val moving=BubblePose("a",60f,60f,94f,144f,0f)
+        val other=BubblePose("b",60f,60f,100f,260f,0f)
+        val near=moving.magnetize(listOf(other),360f,600f,8f,false)
+        assertEquals(100f,near.pose.cx,.001f)
+        assertNotNull(near.guideX)
+        assertEquals(144f,near.pose.cy,.001f)
+        val far=moving.copy(cx=80f).magnetize(listOf(other),360f,600f,8f,false)
+        assertEquals(80f,far.pose.cx,.001f)
+        assertNull(far.guideX)
+        val tilted=moving.copy(angle=28f)
+        assertEquals(30f,tilted.magnetize(emptyList(),360f,600f,8f,true).pose.angle,.001f)
+        assertEquals(28f,tilted.magnetize(emptyList(),360f,600f,8f,false).pose.angle,.001f)
+        val d=Dashboard.starter().copy(magnets=false,magnetStrength=12,snapAngle=false)
+        assertEquals(d,Json.decodeFromString<Dashboard>(Json.encodeToString(d)))
+    }
 }
