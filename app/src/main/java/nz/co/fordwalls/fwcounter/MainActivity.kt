@@ -132,7 +132,7 @@ class MainActivity : ComponentActivity() {
     val haptic=LocalHapticFeedback.current
     val latest by rememberUpdatedState(d)
     val latestSave by rememberUpdatedState(save)
-    BackHandler(edit || menu || selected!=null) { if(selected!=null) selected=null else if(menu) menu=false else setEdit(false) }
+    BackHandler(edit || menu || selected!=null || add || volume) { if(volume) volume=false else if(add) add=false else if(selected!=null) selected=null else if(menu) menu=false else setEdit(false) }
     Column(Modifier.fillMaxSize().background(when(d.theme){"Mustang"->Color(0xFF241016);"Midnight"->Color(0xFF101010);else->Color(0xFF0B1422)}).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Text("FW",color=Color(0xFF91C8FF),fontWeight=FontWeight.Black,fontSize=22.sp)
@@ -195,6 +195,10 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             TextButton(onClick={setEdit(!edit);menu=false}) {Text(if(edit)"Lock layout" else "Edit layout")}
             TextButton(onClick={menu=false;add=true}) {Text("Add counter")}
+            val hidden=latest.counters.filter{c->latest.bubbles.none{it.kind==Kind.COUNTER && it.counterId==c.id}}
+            hidden.forEach{c->TextButton(onClick={
+                if(save(latest.copy(bubbles=latest.bubbles+Bubble(kind=Kind.COUNTER,counterId=c.id,x=.5f,y=.2f,width=180,height=100,color=0xFF1D3049)))){menu=false;setEdit(true)}
+            }){Text("Restore display: "+c.name)}}
             TextButton(onClick={
                 val c=latest.counters.firstOrNull()
                 if(c!=null) save(latest.copy(bubbles=latest.bubbles+Bubble(kind=Kind.BUTTON,label="+",actions=listOf(Action(c.id)),x=.7f,y=.45f)))
@@ -203,7 +207,7 @@ class MainActivity : ComponentActivity() {
             Row(verticalAlignment=Alignment.CenterVertically){Text("Haptics",Modifier.weight(1f));Switch(checked=d.haptics,onCheckedChange={save(latest.copy(haptics=it))})}
             Row(verticalAlignment=Alignment.CenterVertically){Text("Snap positions",Modifier.weight(1f));Switch(d.snap,{save(latest.copy(snap=it))})}
             Text("Dashboard theme")
-            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Falcon","Mustang","Midnight").forEach{theme->FilterChip(d.theme==theme,{save(latest.copy(theme=theme))},{Text(theme,fontSize=11.sp)})}}
+            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Falcon","Mustang","Midnight").forEach{theme->FilterChip(d.theme==theme,{save(latest.copy(theme=theme))},{Text(theme,fontSize=11.sp)},modifier=Modifier.weight(1f))}}
             TextButton(onClick={menu=false;volume=true}){Text("Volume button controls")}
             Text("Volume control: "+if(d.physical)"enabled" else "disabled",fontSize=12.sp)
             TextButton(onClick={
