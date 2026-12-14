@@ -6,6 +6,7 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -37,6 +38,36 @@ class MainActivity : ComponentActivity() {
     private var dashboard by mutableStateOf<Dashboard?>(null)
     private var error by mutableStateOf<String?>(null)
     private var editing by mutableStateOf(false)
+    private var pendingRestore by mutableStateOf<Dashboard?>(null)
+    private val exportFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if(uri != null) {
+            try {
+                val current=dashboard ?: error("No readable dashboard")
+                val stream=contentResolver.openOutputStream(uri,"wt") ?: error("Cannot open file")
+                stream.use { it.write(json.encodeToString(current).toByteArray(Charsets.UTF_8)) }
+                error=null
+            } catch (_:Exception) { error="Backup failed. Check storage and try again." }
+        }
+    }
+    private val importFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if(uri!=null) {
+            try {
+                val input=contentResolver.openInputStream(uri) ?: error("Cannot read file")
+                val bytes=input.use { stream ->
+                    val output=java.io.ByteArrayOutputStream()
+                    val buffer=ByteArray(8192)
+                    while(true) {
+                        val n=stream.read(buffer)
+                        if(n<0) break
+                        require(output.size()+n<=2_000_000)
+                        output.write(buffer,0,n)
+                    }
+                    output.toByteArray()
+                }
+                pendingRestore=json.decodeFromString<Dashboard>(bytes.toString(Charsets.UTF_8))
+            } catch (_:Exception) { error="Invalid, oversized or unsupported backup. Nothing changed." }
+        }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try { dashboard = prefs.getString("state",null)?.let { json.decodeFromString<Dashboard>(it) } ?: Dashboard.starter() }
@@ -45,7 +76,14 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xFF91C8FF),background=Color(0xFF0B1422),surface=Color(0xFF152437))) {
                 val d=dashboard
                 if(d==null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),contentAlignment=Alignment.Center) { Text(error ?: "Loading…",color=Color.White) }
-                else CounterScreen(d,editing,{editing=it},::save,error)
+                else CounterScreen(d,editing,{editing=it},::save,error,
+                    {exportFile.launch("FW-Counter-backup.json")},{importFile.launch(arrayOf("application/json","text/plain","application/octet-stream"))})
+                pendingRestore?.let { candidate ->
+                    AlertDialog(onDismissRequest={pendingRestore=null},title={Text("Replace dashboard?")},
+                        text={Text("This replaces current counters and layout. Export a backup first if you need to retain them.")},
+                        confirmButton={TextButton(onClick={if(save(candidate))pendingRestore=null}){Text("Restore")}},
+                        dismissButton={TextButton(onClick={pendingRestore=null}){Text("Cancel")}})
+                }
             }
         }
     }
@@ -66,7 +104,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun CounterScreen(d: Dashboard, edit: Boolean, setEdit:(Boolean)->Unit, save:(Dashboard)->Boolean, error:String?) {
+@Composable private fun CounterScreen(d: Dashboard, edit: Boolean, setEdit:(Boolean)->Unit, save:(Dashboard)->Boolean, error:String?, export:()->Unit, restore:()->Unit) {
     var menu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var add by remember { mutableStateOf(false) }
@@ -98,7 +136,7 @@ class MainActivity : ComponentActivity() {
                     var dragY by remember(b.y,edit) { mutableFloatStateOf(b.y) }
                     val shape=if(b.circle) CircleShape else RoundedCornerShape(20.dp)
                     val content=when(b.kind) { Kind.COUNTER -> d.counters.find{it.id==b.counterId}?.value?.toString() ?: "—"; else -> b.label }
-                    val action = {
+                    val action: () -> Unit = {
                         val current=latest
                         if(edit) selected=b.id else when(b.kind) {
                             Kind.MENU -> menu=true
@@ -145,6 +183,8 @@ class MainActivity : ComponentActivity() {
             TextButton(onClick={
                 val m=latest.bubbles.first{it.kind==Kind.MENU};save(latest.move(m.id,.98f,.02f));menu=false
             }){Text("Recover floating menu")}
+            TextButton(onClick={menu=false;export()}){Text("Export backup")}
+            TextButton(onClick={menu=false;restore()}){Text("Restore backup")}
             Text("Preview • "+BuildConfig.VERSION_NAME+" • build "+BuildConfig.VERSION_CODE)
         }
     },confirmButton={TextButton(onClick={menu=false}){Text("Close")}})

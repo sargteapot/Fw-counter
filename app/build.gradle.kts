@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (providers.gradleProperty("fwBuild").orNull ?: "1").toInt()
-        versionName = "0.1.0-alpha"
+        versionName = providers.gradleProperty("fwVersion").orNull ?: "0.1.0-alpha"
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
