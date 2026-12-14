@@ -15,6 +15,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -260,7 +262,7 @@ class MainActivity : ComponentActivity() {
     BackHandler(edit || menu || selected!=null || add || volume || profiles) { if(profiles) profiles=false else if(volume) volume=false else if(add) add=false else if(selected!=null) selected=null else if(menu) menu=false else setEdit(false) }
     Column(Modifier.fillMaxSize().background(when(d.theme){"Mustang"->Color(0xFF241016);"Midnight"->Color(0xFF101010);else->Color(0xFF0B1422)}).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text("FW",color=Color(0xFF91C8FF),fontWeight=FontWeight.Black,fontSize=22.sp)
+            Image(painterResource(R.drawable.fw_counter_logo),contentDescription="FW Counter",modifier=Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)))
             Spacer(Modifier.width(8.dp)); Text("COUNTER",color=Color.White,fontWeight=FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             Text(if(edit) "EDITING" else "LOCKED",color=if(edit) Color(0xFFFFA8A8) else Color(0xFF91C8FF),fontSize=11.sp)

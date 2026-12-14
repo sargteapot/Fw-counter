@@ -5,7 +5,7 @@
   "name": "FW Counter",
   "packageName": "nz.co.fordwalls.fwcounter",
   "status": "experimental",
-  "description": "A customizable offline counting control panel. Create independent dashboard profiles, move and resize counters and floating action bubbles, set limits and steps, assign multiple actions to buttons and volume keys, lock layouts, undo changes, choose sound and haptic feedback, and export or restore profiles. No mandatory account or ads. Early alpha; back up important values before updating.",
+  "description": "A customizable offline counting control panel. Create independent dashboard profiles, move and resize counters and floating action bubbles, set limits and steps, assign multiple actions to buttons and volume keys, lock layouts, undo changes, choose sound and haptic feedback, export or restore profiles, and check for signed updates. No mandatory account or ads. Early alpha; back up important values before updating.",
   "certificateSha256": "7f10cf47ffd91d908497f6a39df11d811ebc9ca73ba03f0184c7532ba0b0ab00",
-  "iconPath": "artwork/counter.png"
+  "iconPath": "artwork/counter-official.png"
 }
