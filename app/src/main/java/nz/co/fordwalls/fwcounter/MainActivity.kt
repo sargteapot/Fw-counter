@@ -1,6 +1,12 @@
 package nz.co.fordwalls.fwcounter
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
+import java.util.concurrent.Executors
 import android.content.Context
 import android.view.KeyEvent
 import android.media.AudioManager
@@ -46,6 +52,14 @@ class MainActivity : ComponentActivity() {
     private var pendingLegacy by mutableStateOf<Dashboard?>(null)
     private var tone:ToneGenerator?=null
     private var toneVolume=-1
+    private val updateIo=Executors.newSingleThreadExecutor()
+    private var updateOpen by mutableStateOf(false)
+    private var updateBusy by mutableStateOf(false)
+    private var updateMessage by mutableStateOf("Check for a newer official release.")
+    private var updateOffer by mutableStateOf<UpdateOffer?>(null)
+    private var updateFile by mutableStateOf<File?>(null)
+    private var updateProgress by mutableIntStateOf(-1)
+    private var checkOnLaunch by mutableStateOf(false)
     private val exportFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if(uri != null) {
             try {
@@ -80,12 +94,14 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        checkOnLaunch=prefs.getBoolean("update-on-launch",false)
         try {
             val saved=prefs.getString("profiles-v2",null)
             library=if(saved!=null)json.decodeFromString<ProfileLibrary>(saved)
                 else ProfileLibrary.fromLegacy(prefs.getString("state",null)?.let { json.decodeFromString<Dashboard>(it) } ?: Dashboard.starter())
         }
         catch (_: Exception) { error="Saved data cannot be read. It has not been overwritten." }
+        if(checkOnLaunch)checkUpdates()
         setContent {
             MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xFF91C8FF),background=Color(0xFF0B1422),surface=Color(0xFF152437))) {
                 val d=dashboard
@@ -99,9 +115,13 @@ class MainActivity : ComponentActivity() {
                     key(lib.activeId) {
                         CounterScreen(d,editing,{editing=it},::save,error,{configuring=it},
                             {exportFile.launch("FW-Counter-profiles.json")},{importFile.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
-                            lib, { next -> if(saveLibrary(next)){editing=false;true}else false }, ::count)
+                            lib, { next -> if(saveLibrary(next)){editing=false;true}else false }, ::count, {updateOpen=true}, updateOffer!=null)
                     }
                 }
+                if(updateOpen) UpdateDialog(
+                    updateBusy,updateMessage,updateOffer,updateFile!=null,updateProgress,checkOnLaunch,
+                    {v->if(prefs.edit().putBoolean("update-on-launch",v).commit())checkOnLaunch=v},
+                    {updateOpen=false},::checkUpdates,::downloadUpdate,::installUpdate,::openInstallSettings)
                 pendingRestore?.let { candidate ->
                     AlertDialog(onDismissRequest={pendingRestore=null},title={Text("Replace all dashboards?")},
                         text={Text("This replaces the entire profile library, including counts and layouts. Export a backup first if you need to retain them.")},
@@ -117,6 +137,60 @@ class MainActivity : ComponentActivity() {
                         }){Text("Import")}},dismissButton={TextButton(onClick={pendingLegacy=null}){Text("Cancel")}})
                 }
             }
+        }
+    }
+    private fun postUpdate(action:()->Unit){runOnUiThread{if(!isDestroyed&&!isFinishing)action()}}
+    private fun checkUpdates(){
+        if(updateBusy)return
+        updateBusy=true;updateMessage="Checking official releases…";updateProgress=-1;updateOffer=null;updateFile=null
+        updateIo.execute{
+            try{
+                val result=CounterUpdater.check(applicationContext)
+                postUpdate{
+                    updateOffer=result.offer
+                    updateMessage=if(result.offer==null)"No newer eligible build found via ${result.source}." else "New release available via ${result.source}. Back up profiles before installing."
+                    updateBusy=false
+                }
+            }catch(e:Exception){postUpdate{updateMessage="Update check failed: "+(e.message?.take(180)?:"Connection unavailable");updateBusy=false}}
+        }
+    }
+    private fun downloadUpdate(){
+        val offer=updateOffer?:return
+        if(updateBusy)return
+        updateBusy=true;updateProgress=0;updateFile=null;updateMessage="Downloading and verifying…"
+        updateIo.execute{
+            try{
+                val file=CounterUpdater.obtain(applicationContext,offer){p->postUpdate{updateProgress=p}}
+                postUpdate{updateFile=file;updateMessage="APK verified. Ready for Android installation.";updateBusy=false;updateProgress=-1}
+            }catch(e:Exception){postUpdate{updateMessage="Download rejected or failed: "+(e.message?.take(180)?:"Unknown error");updateBusy=false;updateProgress=-1}}
+        }
+    }
+    private fun openInstallSettings(){
+        try{startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)))}
+        catch(_:Exception){updateMessage="Android install settings are unavailable. Use FW Hub instead."}
+    }
+    private fun installUpdate(){
+        val file=updateFile?:return
+        val offer=updateOffer?:return
+        if(updateBusy)return
+        if(!packageManager.canRequestPackageInstalls()){
+            updateMessage="Android requires permission to install from FW Counter. Open install settings, enable it, return and tap Install."
+            return
+        }
+        updateBusy=true;updateMessage="Rechecking APK…"
+        updateIo.execute{
+            try{
+                CounterUpdater.verify(applicationContext,file,offer)
+                postUpdate{
+                    try{
+                        val uri=FileProvider.getUriForFile(this,packageName+".updates",file)
+                        val intent=Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        startActivity(intent)
+                        updateMessage="Follow Android’s installation confirmation. Do not uninstall your existing app."
+                    }catch(_:Exception){updateMessage="Android installer unavailable. Use FW Hub instead."}
+                    updateBusy=false
+                }
+            }catch(e:Exception){postUpdate{updateBusy=false;updateFile=null;updateMessage="APK rejected: "+(e.message?.take(180)?:"Verification failed")}}
         }
     }
     private fun save(d:Dashboard):Boolean {
@@ -143,7 +217,7 @@ class MainActivity : ComponentActivity() {
         }catch(_:Exception){tone?.release();tone=null}
         return true
     }
-    override fun onDestroy(){tone?.release();tone=null;super.onDestroy()}
+    override fun onDestroy(){updateIo.shutdownNow();tone?.release();tone=null;super.onDestroy()}
     private val consumedVolumeKeys = mutableSetOf<Int>()
     private fun volumeActions(keyCode: Int, d: Dashboard) = when(keyCode) {
         KeyEvent.KEYCODE_VOLUME_UP -> d.volumeUp
@@ -153,7 +227,7 @@ class MainActivity : ComponentActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if(keyCode in consumedVolumeKeys) return true
         val d=dashboard
-        if(d != null && d.physical && !editing && !configuring && pendingRestore==null && pendingLegacy==null && hasWindowFocus() && event.repeatCount==0) {
+        if(d != null && d.physical && !editing && !configuring && !updateOpen && pendingRestore==null && pendingLegacy==null && hasWindowFocus() && event.repeatCount==0) {
             val actions=volumeActions(keyCode,d)
             if(actions.isNotEmpty()) {
                 consumedVolumeKeys.add(keyCode)
@@ -173,7 +247,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun CounterScreen(d: Dashboard, edit: Boolean, setEdit:(Boolean)->Unit, save:(Dashboard)->Boolean, error:String?, setConfiguring:(Boolean)->Unit, export:()->Unit, restore:()->Unit, library:ProfileLibrary, saveProfiles:(ProfileLibrary)->Boolean, count:(Dashboard,List<Action>)->Boolean) {
+@Composable private fun CounterScreen(d: Dashboard, edit: Boolean, setEdit:(Boolean)->Unit, save:(Dashboard)->Boolean, error:String?, setConfiguring:(Boolean)->Unit, export:()->Unit, restore:()->Unit, library:ProfileLibrary, saveProfiles:(ProfileLibrary)->Boolean, count:(Dashboard,List<Action>)->Boolean, openUpdates:()->Unit, updateAvailable:Boolean) {
     var menu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var add by remember { mutableStateOf(false) }
@@ -190,7 +264,7 @@ class MainActivity : ComponentActivity() {
             Spacer(Modifier.width(8.dp)); Text("COUNTER",color=Color.White,fontWeight=FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             Text(if(edit) "EDITING" else "LOCKED",color=if(edit) Color(0xFFFFA8A8) else Color(0xFF91C8FF),fontSize=11.sp)
-            TextButton(onClick={menu=true}) { Text("Menu") }
+            TextButton(onClick={menu=true}) { Text(if(updateAvailable)"Menu •" else "Menu") }
         }
         TextButton(onClick={profiles=true},modifier=Modifier.align(Alignment.CenterHorizontally)){Text(library.active.name+" ▾",maxLines=1,overflow=TextOverflow.Ellipsis)}
         if(error!=null) Text(error,color=Color(0xFFFFA8A8),modifier=Modifier.padding(12.dp))
@@ -275,6 +349,7 @@ class MainActivity : ComponentActivity() {
             }){Text("Recover floating menu")}
             TextButton(onClick={menu=false;export()}){Text("Export all profiles")}
             TextButton(onClick={menu=false;restore()}){Text("Import / restore backup")}
+            TextButton(onClick={menu=false;openUpdates()}){Text(if(updateAvailable)"Update available" else "Check for updates")}
             Text("Preview • "+BuildConfig.VERSION_NAME+" • build "+BuildConfig.VERSION_CODE)
         }
     },confirmButton={TextButton(onClick={menu=false}){Text("Close")}})
@@ -459,4 +534,22 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             }else TextButton(enabled=library.profiles.size>1,onClick={mode="delete"}){Text("Delete selected profile",color=MaterialTheme.colorScheme.error)}
         }
     },confirmButton={TextButton(onClick={save(library.select(target))}){Text("Open selected")}},dismissButton={TextButton(onClick=close){Text("Close")}})
+}
+
+@Composable private fun UpdateDialog(busy:Boolean,message:String,offer:UpdateOffer?,ready:Boolean,progress:Int,auto:Boolean,setAuto:(Boolean)->Unit,close:()->Unit,check:()->Unit,download:()->Unit,install:()->Unit,settings:()->Unit){
+    AlertDialog(onDismissRequest={if(!busy)close()},title={Text("FW Counter updates")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Text("Installed: "+BuildConfig.VERSION_NAME+" · build "+BuildConfig.VERSION_CODE)
+            Row(verticalAlignment=Alignment.CenterVertically){Text("Check on app launch",Modifier.weight(1f));Switch(auto,{setAuto(it)})}
+            Text("Internet is used only for update checks and downloads. Counting stays offline.",fontSize=12.sp)
+            Text(message)
+            if(offer!=null){
+                Text(offer.version+" · build "+offer.code,fontWeight=FontWeight.Bold)
+                Text(String.format(java.util.Locale.ROOT,"%.1f MB",offer.size/1_000_000.0))
+            }
+            if(busy){if(progress>=0)LinearProgressIndicator(progress={progress/100f},modifier=Modifier.fillMaxWidth())else LinearProgressIndicator(Modifier.fillMaxWidth())}
+            if(ready)TextButton(enabled=!busy,onClick=settings){Text("Android install permission settings")}
+            Text("Updates require Android confirmation. Existing profiles stay in place during an ordinary upgrade.",fontSize=12.sp)
+        }
+    },confirmButton={TextButton(enabled=!busy,onClick={if(ready)install()else if(offer!=null)download()else check()}){Text(if(ready)"Install update" else if(offer!=null)"Download" else "Check now")}},dismissButton={TextButton(enabled=!busy,onClick=close){Text("Close")}})
 }
