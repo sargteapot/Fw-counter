@@ -54,7 +54,7 @@ internal data class BubblePose(val id:String,val width:Float,val height:Float,va
     }
 }
 
-internal data class Alignment(val pose:BubblePose,val guideX:Float?=null,val guideY:Float?=null)
+internal data class MagneticAlignment(val pose:BubblePose,val guideX:Float?=null,val guideY:Float?=null)
 internal data class SnapBounds(val left:Float,val top:Float,val right:Float,val bottom:Float)
 internal fun BubblePose.visualBounds():SnapBounds {
     val r=angle*PI/180.0;val c=abs(cos(r)).toFloat();val s=abs(sin(r)).toFloat()
@@ -62,7 +62,7 @@ internal fun BubblePose.visualBounds():SnapBounds {
     return SnapBounds(cx-ex,cy-ey,cx+ex,cy+ey)
 }
 /** Nearest edge/centre within a finite capture radius; never accumulate snapped coordinates. */
-internal fun BubblePose.magnetize(others:List<BubblePose>,cw:Float,ch:Float,threshold:Float,angles:Boolean):Alignment{
+internal fun BubblePose.magnetize(others:List<BubblePose>,cw:Float,ch:Float,threshold:Float,angles:Boolean):MagneticAlignment{
     val nearestAngle=round(angle/15f)*15f
     val aligned=if(angles && abs(normalizeAngle(angle-nearestAngle))<=4f)copy(angle=normalizeAngle(nearestAngle)).bounded(cw,ch)else this
     val b=aligned.visualBounds()
@@ -84,5 +84,5 @@ internal fun BubblePose.magnetize(others:List<BubblePose>,cw:Float,ch:Float,thre
     val (dx,gx)=nearest(listOf(b.left,aligned.cx,b.right),xs)
     val (dy,gy)=nearest(listOf(b.top,aligned.cy,b.bottom),ys)
     val result=aligned.copy(cx=aligned.cx+dx,cy=aligned.cy+dy).bounded(cw,ch)
-    return Alignment(result,if(abs(result.cx-aligned.cx-dx)<.1f)gx else null,if(abs(result.cy-aligned.cy-dy)<.1f)gy else null)
+    return MagneticAlignment(result,if(abs(result.cx-aligned.cx-dx)<.1f)gx else null,if(abs(result.cy-aligned.cy-dy)<.1f)gy else null)
 }
