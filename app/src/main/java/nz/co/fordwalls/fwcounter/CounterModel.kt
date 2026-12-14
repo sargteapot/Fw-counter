@@ -1,0 +1,80 @@
+package nz.co.fordwalls.fwcounter
+
+import kotlinx.serialization.Serializable
+import java.util.UUID
+
+fun newId() = UUID.randomUUID().toString()
+@Serializable data class Counter(
+    val id: String = newId(), val name: String = "Counter", val value: Long = 0,
+    val start: Long = 0, val step: Long = 1, val minimum: Long? = null, val maximum: Long? = null
+) {
+    init { require(name.isNotBlank() && step > 0 && (minimum == null || maximum == null || minimum <= maximum))
+        require(clamp(start) == start && clamp(value) == value) }
+    fun clamp(n: Long): Long = n.coerceAtLeast(minimum ?: Long.MIN_VALUE).coerceAtMost(maximum ?: Long.MAX_VALUE)
+}
+@Serializable enum class Kind { COUNTER, BUTTON, MENU }
+@Serializable enum class Operation { ADD, SET, RESET }
+@Serializable data class Action(val counterId: String, val operation: Operation = Operation.ADD, val amount: Long = 1)
+@Serializable data class Bubble(
+    val id: String = newId(), val kind: Kind, val counterId: String? = null,
+    val label: String = "", val actions: List<Action> = emptyList(),
+    val x: Float = 0.5f, val y: Float = 0.5f, val width: Int = 104, val height: Int = 72,
+    val color: Long = 0xFF175CA7, val opacity: Float = 1f, val textSize: Int = 26, val circle: Boolean = false
+) {
+    init { require(x in 0f..1f && y in 0f..1f && width in 48..400 && height in 48..400 &&
+        opacity in 0.2f..1f && textSize in 12..72) }
+}
+@Serializable data class Dashboard(
+    val schema: Int = 1, val counters: List<Counter>, val bubbles: List<Bubble>,
+    val undo: List<Map<String, Long>> = emptyList(), val haptics: Boolean = true,
+    val physical: Boolean = false, val volumeUp: List<Action> = emptyList(), val volumeDown: List<Action> = emptyList()
+) {
+    init {
+        require(schema == 1 && counters.map { it.id }.distinct().size == counters.size &&
+            bubbles.map { it.id }.distinct().size == bubbles.size && bubbles.count { it.kind == Kind.MENU } == 1)
+        val ids = counters.map { it.id }.toSet()
+        require(bubbles.all { b -> (b.kind != Kind.COUNTER || b.counterId in ids) && b.actions.all { it.counterId in ids } })
+        require((volumeUp + volumeDown).all { it.counterId in ids })
+    }
+    fun apply(actions: List<Action>): Dashboard {
+        val old = counters.associate { it.id to it.value }
+        val next = actions.fold(counters) { all, a ->
+            all.map { c ->
+                if (c.id != a.counterId) c else {
+                    val raw = when(a.operation) {
+                        Operation.RESET -> c.start
+                        Operation.SET -> a.amount
+                        Operation.ADD -> try { Math.addExact(c.value, a.amount) } catch (_: ArithmeticException) {
+                            if (a.amount > 0) Long.MAX_VALUE else Long.MIN_VALUE
+                        }
+                    }
+                    c.copy(value = c.clamp(raw))
+                }
+            }
+        }
+        return if (next == counters) this else copy(counters = next, undo = (undo + listOf(old)).takeLast(100))
+    }
+    fun undoLast(): Dashboard {
+        val old = undo.lastOrNull() ?: return this
+        return copy(counters = counters.map { c -> c.copy(value = c.clamp(old[c.id] ?: c.value)) }, undo = undo.dropLast(1))
+    }
+    fun move(id: String, x: Float, y: Float) = copy(bubbles = bubbles.map { if(it.id == id) it.copy(x=x.coerceIn(0f,1f), y=y.coerceIn(0f,1f)) else it })
+    fun addCounter(name: String): Dashboard {
+        val c = Counter(name=name)
+        return copy(counters=counters+c, bubbles=bubbles+Bubble(kind=Kind.COUNTER,counterId=c.id,x=.5f,y=.2f,width=180,height=100,color=0xFF1D3049))
+    }
+    fun deleteCounter(id: String): Dashboard = copy(counters=counters.filterNot{it.id==id},
+        bubbles=bubbles.filterNot{it.kind==Kind.COUNTER && it.counterId==id}.map{it.copy(actions=it.actions.filterNot{a->a.counterId==id})},
+        volumeUp=volumeUp.filterNot{it.counterId==id},volumeDown=volumeDown.filterNot{it.counterId==id},undo=emptyList())
+    companion object {
+        fun starter(): Dashboard {
+            val c = Counter(name="Tally")
+            return Dashboard(counters=listOf(c),bubbles=listOf(
+                Bubble(kind=Kind.COUNTER,counterId=c.id,x=.5f,y=.16f,width=220,height=116,color=0xFF1D3049,textSize=48),
+                Bubble(kind=Kind.BUTTON,label="+",actions=listOf(Action(c.id)),x=.5f,y=.68f,width=180,height=180,circle=true,textSize=64),
+                Bubble(kind=Kind.BUTTON,label="−",actions=listOf(Action(c.id,amount=-1)),x=.12f,y=.68f,width=64,height=64,color=0xFFAD303C,circle=true),
+                Bubble(kind=Kind.MENU,label="☰",x=.98f,y=.02f,width=52,height=52,color=0xFF263A52)
+            ))
+        }
+    }
+}
