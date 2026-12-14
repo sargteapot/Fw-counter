@@ -1,0 +1,1 @@
+2026-12-14: verify first permanent signing candidate after owner reports setup completed. No publication; recovery backup still unconfirmed.
