@@ -310,7 +310,7 @@ class MainActivity : ComponentActivity() {
             val availableW=maxWidth
             val availableH=maxHeight
             val cw=availableW.value;val ch=availableH.value
-            Box(Modifier.fillMaxSize().then(if(edit && cw>=48f && ch>=48f)Modifier.pointerInput(cw,ch,edit){
+            Box(Modifier.fillMaxSize().then(if(edit && cw>=48f && ch>=48f)Modifier.pointerInput(cw,ch,edit,density.density){
                 awaitEachGesture{
                     val down=awaitFirstDown(requireUnconsumed=false)
                     val px=with(density){down.position.x.toDp().value};val py=with(density){down.position.y.toDp().value}
@@ -342,7 +342,8 @@ class MainActivity : ComponentActivity() {
                         }while(event.changes.any{it.pressed})
                         if(!canceled){
                             if(moved){
-                                val rounded=pose.copy(width=pose.width.roundToInt().toFloat(),height=pose.height.roundToInt().toFloat())
+                                val sized=pose.copy(width=pose.width.roundToInt().toFloat(),height=pose.height.roundToInt().toFloat())
+                                val rounded=if(latest.snap)sized.snapPosition(cw,ch)else sized
                                 latestSave(latest.transformBubble(target.id,rounded.width.toInt(),rounded.height.toInt(),rounded.x(cw),rounded.y(ch),rounded.angle))
                             }else selected=target.id
                         }
@@ -353,7 +354,7 @@ class MainActivity : ComponentActivity() {
                 key(b.id) {
                     val pose=gesturePose?.takeIf{it.id==b.id}?:BubblePose.from(b,cw,ch)
                     val w=pose.width.dp;val h=pose.height.dp
-                    val shape=if(b.circle) CircleShape else RoundedCornerShape((minOf(b.width,b.height)*.32f).coerceIn(16f,36f).dp)
+                    val shape=if(b.circle) CircleShape else RoundedCornerShape((minOf(pose.width,pose.height)*.32f).coerceIn(16f,36f).dp)
                     val base=Color(b.color.toInt())
                     val ink=Color(b.textColor.toInt())
                     val interaction=remember{MutableInteractionSource()}
