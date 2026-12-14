@@ -78,4 +78,17 @@ class CounterModelTest {
         val legacy=Json.decodeFromString<Dashboard>(Json.encodeToString(d))
         assertEquals(legacy,ProfileLibrary.fromLegacy(legacy).active.dashboard)
     }
+    @Test fun groupedHistoryAndRedo(){
+        val d=Preset.LOADING.create()
+        val n=d.apply(d.bubbles.first{it.label=="Load"}.actions,"Load")
+        assertEquals(2,n.history.single().changes.size)
+        assertEquals("Load",n.history.single().source)
+        val undone=n.undoLast()
+        assertEquals(d.counters,undone.counters)
+        val redone=undone.redoLast()
+        assertEquals(n.counters,redone.counters)
+        assertEquals(listOf("Load","Undo","Redo"),redone.history.map{it.source})
+        assertTrue(undone.apply(listOf(Action(d.counters.first().id))).redo.isEmpty())
+        assertEquals(redone,Json.decodeFromString<Dashboard>(Json.encodeToString(redone)))
+    }
 }

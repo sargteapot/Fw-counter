@@ -24,12 +24,15 @@ fun newId() = UUID.randomUUID().toString()
     init { require(x in 0f..1f && y in 0f..1f && width in 48..400 && height in 48..400 &&
         opacity in 0.2f..1f && textSize in 12..72) }
 }
+@Serializable data class CountChange(val name:String,val before:Long,val after:Long)
+@Serializable data class CountEvent(val at:Long,val source:String,val changes:List<CountChange>)
 @Serializable data class Dashboard(
     val schema: Int = 1, val counters: List<Counter>, val bubbles: List<Bubble>,
     val undo: List<Map<String, Long>> = emptyList(), val haptics: Boolean = true,
     val physical: Boolean = false, val volumeUp: List<Action> = emptyList(), val volumeDown: List<Action> = emptyList(),
     val snap: Boolean = false, val theme: String = "Falcon",
-    val sound: Boolean = false, val soundStyle: String = "Click", val soundVolume: Int = 45
+    val sound: Boolean = false, val soundStyle: String = "Click", val soundVolume: Int = 45,
+    val redo:List<Map<String,Long>> = emptyList(), val history:List<CountEvent> = emptyList()
 ) {
     init {
         require(soundStyle in listOf("Click","Beep","Chime") && soundVolume in 0..100 && theme in listOf("Falcon", "Mustang", "Midnight") && schema == 1 && counters.map { it.id }.distinct().size == counters.size &&
@@ -38,8 +41,7 @@ fun newId() = UUID.randomUUID().toString()
         require(bubbles.all { b -> (b.kind != Kind.COUNTER || b.counterId in ids) && b.actions.all { it.counterId in ids } })
         require((volumeUp + volumeDown).all { it.counterId in ids })
     }
-    fun apply(actions: List<Action>): Dashboard {
-        val old = counters.associate { it.id to it.value }
+    fun apply(actions: List<Action>,source:String="Count"): Dashboard {
         val next = actions.fold(counters) { all, a ->
             all.map { c ->
                 if (c.id != a.counterId) c else {
@@ -55,11 +57,29 @@ fun newId() = UUID.randomUUID().toString()
                 }
             }
         }
-        return if (next == counters) this else copy(counters = next, undo = (undo + listOf(old)).takeLast(100))
+        return recordValues(next,source)
+    }
+    private fun snapshot()=counters.associate{it.id to it.value}
+    private fun events(next:List<Counter>,source:String):List<CountEvent>{
+        val before=counters.associateBy{it.id}
+        val changes=next.mapNotNull{c->before[c.id]?.let{old->if(old.value!=c.value)CountChange(c.name.take(80),old.value,c.value)else null}}
+        return if(changes.isEmpty())history else (history+CountEvent(System.currentTimeMillis(),source.take(80),changes)).takeLast(150)
+    }
+    fun recordValues(next:List<Counter>,source:String):Dashboard {
+        if(next==counters)return this
+        val changed=next.any{c->counters.find{it.id==c.id}?.value!=c.value}
+        return copy(counters=next,undo=if(changed)(undo+listOf(snapshot())).takeLast(100)else undo,
+            redo=if(changed)emptyList()else redo,history=events(next,source))
     }
     fun undoLast(): Dashboard {
-        val old = undo.lastOrNull() ?: return this
-        return copy(counters = counters.map { c -> c.copy(value = c.clamp(old[c.id] ?: c.value)) }, undo = undo.dropLast(1))
+        val old=undo.lastOrNull()?:return this
+        val next=counters.map{c->c.copy(value=c.clamp(old[c.id]?:c.value))}
+        return copy(counters=next,undo=undo.dropLast(1),redo=(redo+listOf(snapshot())).takeLast(100),history=events(next,"Undo"))
+    }
+    fun redoLast():Dashboard{
+        val newer=redo.lastOrNull()?:return this
+        val next=counters.map{c->c.copy(value=c.clamp(newer[c.id]?:c.value))}
+        return copy(counters=next,redo=redo.dropLast(1),undo=(undo+listOf(snapshot())).takeLast(100),history=events(next,"Redo"))
     }
     private fun position(v: Float): Float {
         val clamped=v.coerceIn(0f,1f)
@@ -82,7 +102,7 @@ fun newId() = UUID.randomUUID().toString()
     }
     fun deleteCounter(id: String): Dashboard = copy(counters=counters.filterNot{it.id==id},
         bubbles=bubbles.filterNot{it.kind==Kind.COUNTER && it.counterId==id}.map{it.copy(actions=it.actions.filterNot{a->a.counterId==id})},
-        volumeUp=volumeUp.filterNot{it.counterId==id},volumeDown=volumeDown.filterNot{it.counterId==id},undo=emptyList())
+        volumeUp=volumeUp.filterNot{it.counterId==id},volumeDown=volumeDown.filterNot{it.counterId==id},undo=emptyList(),redo=emptyList())
     companion object {
         fun starter(): Dashboard {
             val c = Counter(name="Tally")

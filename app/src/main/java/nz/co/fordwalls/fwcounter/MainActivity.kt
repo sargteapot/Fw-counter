@@ -207,8 +207,8 @@ class MainActivity : ComponentActivity() {
             else { library=lib; error=null; true }
         } catch (_:Exception) { error="Save failed; change not applied."; false }
     }
-    private fun count(d:Dashboard,actions:List<Action>):Boolean {
-        val next=d.apply(actions)
+    private fun count(d:Dashboard,actions:List<Action>,source:String):Boolean {
+        val next=d.apply(actions,source)
         if(next==d || !save(next))return false
         if(d.sound && d.soundVolume>0)try {
             if(tone==null || toneVolume!=d.soundVolume){
@@ -233,7 +233,7 @@ class MainActivity : ComponentActivity() {
             val actions=volumeActions(keyCode,d)
             if(actions.isNotEmpty()) {
                 consumedVolumeKeys.add(keyCode)
-                if(count(d,actions) && d.haptics)window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                if(count(d,actions,if(keyCode==KeyEvent.KEYCODE_VOLUME_UP)"Volume up" else "Volume down") && d.haptics)window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                 return true
             }
         }
@@ -249,17 +249,18 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun CounterScreen(d: Dashboard, edit: Boolean, setEdit:(Boolean)->Unit, save:(Dashboard)->Boolean, error:String?, setConfiguring:(Boolean)->Unit, export:()->Unit, restore:()->Unit, library:ProfileLibrary, saveProfiles:(ProfileLibrary)->Boolean, count:(Dashboard,List<Action>)->Boolean, openUpdates:()->Unit, updateAvailable:Boolean) {
+@Composable private fun CounterScreen(d: Dashboard, edit: Boolean, setEdit:(Boolean)->Unit, save:(Dashboard)->Boolean, error:String?, setConfiguring:(Boolean)->Unit, export:()->Unit, restore:()->Unit, library:ProfileLibrary, saveProfiles:(ProfileLibrary)->Boolean, count:(Dashboard,List<Action>,String)->Boolean, openUpdates:()->Unit, updateAvailable:Boolean) {
     var menu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var add by remember { mutableStateOf(false) }
     var volume by remember { mutableStateOf(false) }
     var profiles by remember { mutableStateOf(false) }
-    SideEffect { setConfiguring(menu || selected!=null || add || volume || profiles) }
+    var historyOpen by remember { mutableStateOf(false) }
+    SideEffect { setConfiguring(menu || selected!=null || add || volume || profiles || historyOpen) }
     val haptic=LocalHapticFeedback.current
     val latest by rememberUpdatedState(d)
     val latestSave by rememberUpdatedState(save)
-    BackHandler(edit || menu || selected!=null || add || volume || profiles) { if(profiles) profiles=false else if(volume) volume=false else if(add) add=false else if(selected!=null) selected=null else if(menu) menu=false else setEdit(false) }
+    BackHandler(edit || menu || selected!=null || add || volume || profiles) { if(historyOpen)historyOpen=false else if(profiles) profiles=false else if(volume) volume=false else if(add) add=false else if(selected!=null) selected=null else if(menu) menu=false else setEdit(false) }
     Column(Modifier.fillMaxSize().background(when(d.theme){"Mustang"->Color(0xFF241016);"Midnight"->Color(0xFF101010);else->Color(0xFF0B1422)}).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Image(painterResource(R.drawable.fw_counter_logo),contentDescription="FW Counter",modifier=Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)))
@@ -290,7 +291,7 @@ class MainActivity : ComponentActivity() {
                         if(edit) selected=b.id else when(b.kind) {
                             Kind.MENU -> menu=true
                             Kind.COUNTER -> selected=b.id
-                            Kind.BUTTON -> { if(count(current,b.actions) && current.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                            Kind.BUTTON -> { if(count(current,b.actions,b.label.ifBlank{"Button"}) && current.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
                         }
                     }
                     Box(Modifier.zIndex(if(b.kind==Kind.MENU) 10000f else index.toFloat())
@@ -316,12 +317,14 @@ class MainActivity : ComponentActivity() {
         }
         Row(Modifier.fillMaxWidth().padding(10.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
             TextButton(onClick={save(latest.undoLast())},enabled=d.undo.isNotEmpty()) {Text("Undo")}
+            TextButton(onClick={save(latest.redoLast())},enabled=d.redo.isNotEmpty()){Text("Redo")}
             TextButton(onClick={setEdit(!edit)}) {Text(if(edit) "Lock layout" else "Edit layout")}
         }
     }
     if(menu) AlertDialog(onDismissRequest={menu=false},title={Text("Control panel")},text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
             TextButton(onClick={menu=false;profiles=true}){Text("Dashboard profiles")}
+            TextButton(onClick={menu=false;historyOpen=true}){Text("Counting history")}
             TextButton(onClick={setEdit(!edit);menu=false}) {Text(if(edit)"Lock layout" else "Edit layout")}
             TextButton(onClick={menu=false;add=true}) {Text("Add counter")}
             val hidden=latest.counters.filter{c->latest.bubbles.none{it.kind==Kind.COUNTER && it.counterId==c.id}}
@@ -361,6 +364,7 @@ class MainActivity : ComponentActivity() {
             confirmButton={TextButton(enabled=name.isNotBlank(),onClick={if(save(latest.addCounter(name.trim().take(80)))){add=false;setEdit(true)}}){Text("Add")}},
             dismissButton={TextButton(onClick={add=false}){Text("Cancel")}})
     }
+    if(historyOpen) HistoryDialog(d,{historyOpen=false},{save(latest.copy(history=emptyList()))})
     if(profiles) ProfilesDialog(library,{profiles=false},{next->if(saveProfiles(next))profiles=false})
     if(volume) VolumeDialog(d,{volume=false},{next->if(save(next))volume=false})
     val b=d.bubbles.find{it.id==selected}
@@ -484,9 +488,8 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             if(edit){
                 fun clamp(n:Long)=n.coerceAtLeast(min?:Long.MIN_VALUE).coerceAtMost(max?:Long.MAX_VALUE)
                 val configured=c.copy(name=name.trim(),start=clamp(start.toLong()),step=step.toLong(),minimum=min,maximum=max,value=clamp(value.toLong()))
-                val history=if(configured.value!=c.value)(d.undo+listOf(d.counters.associate{it.id to it.value})).takeLast(100)else d.undo
-                next=d.copy(counters=d.counters.map{if(it.id==c.id)configured else it},undo=history)
-            } else next=d.apply(listOf(Action(c.id,Operation.SET,value.toLong())))
+                next=d.recordValues(d.counters.map{if(it.id==c.id)configured else it},"Manual edit")
+            } else next=d.apply(listOf(Action(c.id,Operation.SET,value.toLong())),"Manual edit")
         }
         if(edit) next=next.copy(bubbles=next.bubbles.map{if(it.id!=b.id)it else it.copy(width=width.toInt(),height=height.toInt(),opacity=opacity,textSize=textSize.toInt(),circle=circle,color=color,label=if(b.kind==Kind.BUTTON)name else b.label,actions=if(b.kind==Kind.BUTTON)actions.map{it.action()}else b.actions)})
         save(next)
@@ -521,11 +524,11 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             if(mode in listOf("new","copy","rename")){
                 OutlinedTextField(name,{name=it.take(80)},label={Text("Profile name")},singleLine=true)
                 if(mode=="new")Preset.entries.forEach{p->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(preset==p,{preset=p});Column{Text(p.title);Text(p.description,fontSize=12.sp)}}}
-                if(mode=="copy")Text("Duplicates current values, layout and settings; clears undo history.",fontSize=12.sp)
+                if(mode=="copy")Text("Duplicates current values, layout and settings; clears counting history and undo/redo.",fontSize=12.sp)
                 TextButton(enabled=name.isNotBlank(),onClick={
                     save(when(mode){
                         "new"->library.add(name,preset.create())
-                        "copy"->library.add(name,selected.dashboard.copy(undo=emptyList()))
+                        "copy"->library.add(name,selected.dashboard.copy(undo=emptyList(),redo=emptyList(),history=emptyList()))
                         else->library.rename(selected.id,name)
                     })
                 }){Text(if(mode=="rename")"Save name" else "Create profile")}
@@ -554,4 +557,28 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             Text("Updates require Android confirmation. Existing profiles stay in place during an ordinary upgrade.",fontSize=12.sp)
         }
     },confirmButton={TextButton(enabled=!busy,onClick={if(ready)install()else if(offer!=null)download()else check()}){Text(if(ready)"Install update" else if(offer!=null)"Download" else "Check now")}},dismissButton={TextButton(enabled=!busy,onClick=close){Text("Close")}})
+}
+
+@Composable private fun HistoryDialog(d:Dashboard,close:()->Unit,clear:()->Unit){
+    var confirmClear by remember{mutableStateOf(false)}
+    AlertDialog(onDismissRequest=close,title={Text("Counting history")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text("Latest 150 changes in this dashboard. Multi-counter actions are grouped.",fontSize=12.sp)
+            if(d.history.isEmpty())Text("No recorded changes yet. Older counts are not reconstructed.")
+            d.history.asReversed().forEach{event->
+                Card(Modifier.fillMaxWidth()){
+                    Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                        Text(event.source,fontWeight=FontWeight.Bold)
+                        Text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.MEDIUM).format(java.util.Date(event.at)),fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        event.changes.forEach{c->Text(c.name+": "+c.before+" → "+c.after,fontSize=13.sp)}
+                    }
+                }
+            }
+            if(confirmClear){
+                Text("Clear recorded history? Counts and undo/redo are not changed.")
+                TextButton(onClick={clear();confirmClear=false}){Text("Clear history")}
+                TextButton(onClick={confirmClear=false}){Text("Cancel")}
+            }else TextButton(enabled=d.history.isNotEmpty(),onClick={confirmClear=true}){Text("Clear recorded history")}
+        }
+    },confirmButton={TextButton(onClick=close){Text("Done")}})
 }
