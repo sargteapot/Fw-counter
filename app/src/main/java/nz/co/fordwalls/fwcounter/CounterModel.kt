@@ -28,10 +28,11 @@ fun newId() = UUID.randomUUID().toString()
     val schema: Int = 1, val counters: List<Counter>, val bubbles: List<Bubble>,
     val undo: List<Map<String, Long>> = emptyList(), val haptics: Boolean = true,
     val physical: Boolean = false, val volumeUp: List<Action> = emptyList(), val volumeDown: List<Action> = emptyList(),
-    val snap: Boolean = false, val theme: String = "Falcon"
+    val snap: Boolean = false, val theme: String = "Falcon",
+    val sound: Boolean = false, val soundStyle: String = "Click", val soundVolume: Int = 45
 ) {
     init {
-        require(theme in listOf("Falcon", "Mustang", "Midnight") && schema == 1 && counters.map { it.id }.distinct().size == counters.size &&
+        require(soundStyle in listOf("Click","Beep","Chime") && soundVolume in 0..100 && theme in listOf("Falcon", "Mustang", "Midnight") && schema == 1 && counters.map { it.id }.distinct().size == counters.size &&
             bubbles.map { it.id }.distinct().size == bubbles.size && bubbles.count { it.kind == Kind.MENU } == 1)
         val ids = counters.map { it.id }.toSet()
         require(bubbles.all { b -> (b.kind != Kind.COUNTER || b.counterId in ids) && b.actions.all { it.counterId in ids } })

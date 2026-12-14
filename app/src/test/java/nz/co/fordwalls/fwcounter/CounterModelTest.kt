@@ -59,4 +59,23 @@ class CounterModelTest {
         assertEquals(n,Json.decodeFromString<Dashboard>(Json.encodeToString(n)))
         assertFalse(Json.decodeFromString<Action>("""{"counterId":"x","amount":3}""").useStep)
     }
+    @Test fun profileIsolationAndSerialization() {
+        val old=Dashboard.starter()
+        val lib=ProfileLibrary.fromLegacy(old)
+        val next=lib.add("Loading",Preset.LOADING.create())
+        val counted=next.update(next.active.dashboard.apply(next.active.dashboard.bubbles.first{it.label=="Load"}.actions))
+        assertEquals(listOf(1L,9L),counted.active.dashboard.counters.map{it.value})
+        assertEquals(old,counted.select(lib.activeId).active.dashboard)
+        assertEquals(counted,Json.decodeFromString<ProfileLibrary>(Json.encodeToString(counted)))
+        assertEquals(lib.activeId,counted.remove(counted.activeId).activeId)
+        assertEquals(lib,lib.remove(lib.activeId))
+    }
+    @Test fun presetsAndLegacyMigration() {
+        Preset.entries.forEach{p->assertEquals(1,p.create().bubbles.count{it.kind==Kind.MENU})}
+        val d=Preset.LOADING.create()
+        val n=(1..12).fold(d){a,_->a.apply(a.bubbles.first{it.label=="Load"}.actions)}
+        assertEquals(listOf(10L,0L),n.counters.map{it.value})
+        val legacy=Json.decodeFromString<Dashboard>(Json.encodeToString(d))
+        assertEquals(legacy,ProfileLibrary.fromLegacy(legacy).active.dashboard)
+    }
 }

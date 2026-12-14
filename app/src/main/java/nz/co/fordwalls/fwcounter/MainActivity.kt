@@ -3,6 +3,8 @@ package nz.co.fordwalls.fwcounter
 import android.os.Bundle
 import android.content.Context
 import android.view.KeyEvent
+import android.media.AudioManager
+import android.media.ToneGenerator
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -35,15 +37,19 @@ import kotlinx.serialization.encodeToString
 class MainActivity : ComponentActivity() {
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = false }
     private val prefs by lazy { getSharedPreferences("dashboard", Context.MODE_PRIVATE) }
-    private var dashboard by mutableStateOf<Dashboard?>(null)
+    private var library by mutableStateOf<ProfileLibrary?>(null)
+    private val dashboard:Dashboard? get()=library?.active?.dashboard
     private var error by mutableStateOf<String?>(null)
     private var editing by mutableStateOf(false)
     private var configuring by mutableStateOf(false)
-    private var pendingRestore by mutableStateOf<Dashboard?>(null)
+    private var pendingRestore by mutableStateOf<ProfileLibrary?>(null)
+    private var pendingLegacy by mutableStateOf<Dashboard?>(null)
+    private var tone:ToneGenerator?=null
+    private var toneVolume=-1
     private val exportFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if(uri != null) {
             try {
-                val current=dashboard ?: error("No readable dashboard")
+                val current=library ?: error("No readable dashboards")
                 val stream=contentResolver.openOutputStream(uri,"wt") ?: error("Cannot open file")
                 stream.use { it.write(json.encodeToString(current).toByteArray(Charsets.UTF_8)) }
                 error=null
@@ -65,35 +71,74 @@ class MainActivity : ComponentActivity() {
                     }
                     output.toByteArray()
                 }
-                pendingRestore=json.decodeFromString<Dashboard>(bytes.toString(Charsets.UTF_8))
+                val raw=bytes.toString(Charsets.UTF_8)
+                val root=json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject ?: error("Invalid backup")
+                if(root.containsKey("profiles")) pendingRestore=json.decodeFromString<ProfileLibrary>(raw)
+                else pendingLegacy=json.decodeFromString<Dashboard>(raw)
             } catch (_:Exception) { error="Invalid, oversized or unsupported backup. Nothing changed." }
         }
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        try { dashboard = prefs.getString("state",null)?.let { json.decodeFromString<Dashboard>(it) } ?: Dashboard.starter() }
+        try {
+            val saved=prefs.getString("profiles-v2",null)
+            library=if(saved!=null)json.decodeFromString<ProfileLibrary>(saved)
+                else ProfileLibrary.fromLegacy(prefs.getString("state",null)?.let { json.decodeFromString<Dashboard>(it) } ?: Dashboard.starter())
+        }
         catch (_: Exception) { error="Saved data cannot be read. It has not been overwritten." }
         setContent {
             MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xFF91C8FF),background=Color(0xFF0B1422),surface=Color(0xFF152437))) {
                 val d=dashboard
                 if(d==null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),contentAlignment=Alignment.Center) { Text(error ?: "Loading…",color=Color.White) }
-                else CounterScreen(d,editing,{editing=it},::save,error,{configuring=it},
-                    {exportFile.launch("FW-Counter-backup.json")},{importFile.launch(arrayOf("application/json","text/plain","application/octet-stream"))})
+                else library?.let { lib ->
+                    key(lib.activeId) {
+                        CounterScreen(d,editing,{editing=it},::save,error,{configuring=it},
+                            {exportFile.launch("FW-Counter-profiles.json")},{importFile.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
+                            lib, { next -> if(saveLibrary(next)){editing=false;true}else false }, ::count)
+                    }
+                }
                 pendingRestore?.let { candidate ->
-                    AlertDialog(onDismissRequest={pendingRestore=null},title={Text("Replace dashboard?")},
-                        text={Text("This replaces current counters and layout. Export a backup first if you need to retain them.")},
-                        confirmButton={TextButton(onClick={if(save(candidate))pendingRestore=null}){Text("Restore")}},
+                    AlertDialog(onDismissRequest={pendingRestore=null},title={Text("Replace all dashboards?")},
+                        text={Text("This replaces the entire profile library, including counts and layouts. Export a backup first if you need to retain them.")},
+                        confirmButton={TextButton(onClick={if(saveLibrary(candidate)){pendingRestore=null;editing=false}}){Text("Restore")}},
                         dismissButton={TextButton(onClick={pendingRestore=null}){Text("Cancel")}})
+                }
+                pendingLegacy?.let { candidate ->
+                    AlertDialog(onDismissRequest={pendingLegacy=null},title={Text("Import dashboard as new profile?")},
+                        text={Text("Your existing profiles and counts stay intact.")},
+                        confirmButton={TextButton(enabled=(library?.profiles?.size?:30)<30,onClick={
+                            val lib=library
+                            if(lib!=null && lib.profiles.size<30 && saveLibrary(lib.add("Imported dashboard",candidate))){pendingLegacy=null;editing=false}
+                        }){Text("Import")}},dismissButton={TextButton(onClick={pendingLegacy=null}){Text("Cancel")}})
                 }
             }
         }
     }
-    private fun save(d: Dashboard): Boolean {
+    private fun save(d:Dashboard):Boolean {
+        val lib=library ?: return false
+        return saveLibrary(lib.update(d))
+    }
+    private fun saveLibrary(lib: ProfileLibrary): Boolean {
         return try {
-            if(!prefs.edit().putString("state",json.encodeToString(d)).commit()) { error="Save failed; change not applied."; false }
-            else { dashboard=d; error=null; true }
+            val encoded=json.encodeToString(lib)
+            require(encoded.toByteArray(Charsets.UTF_8).size<=2_000_000)
+            if(!prefs.edit().putString("profiles-v2",encoded).commit()) { error="Save failed; change not applied."; false }
+            else { library=lib; error=null; true }
         } catch (_:Exception) { error="Save failed; change not applied."; false }
     }
+    private fun count(d:Dashboard,actions:List<Action>):Boolean {
+        val next=d.apply(actions)
+        if(next==d || !save(next))return false
+        if(d.sound && d.soundVolume>0)try {
+            if(tone==null || toneVolume!=d.soundVolume){
+                tone?.release();tone=null
+                tone=ToneGenerator(AudioManager.STREAM_MUSIC,d.soundVolume);toneVolume=d.soundVolume
+            }
+            tone?.startTone(when(d.soundStyle){"Beep"->ToneGenerator.TONE_PROP_BEEP;"Chime"->ToneGenerator.TONE_PROP_ACK;else->ToneGenerator.TONE_DTMF_0},if(d.soundStyle=="Click")35 else 90)
+        }catch(_:Exception){tone?.release();tone=null}
+        return true
+    }
+    override fun onDestroy(){tone?.release();tone=null;super.onDestroy()}
     private val consumedVolumeKeys = mutableSetOf<Int>()
     private fun volumeActions(keyCode: Int, d: Dashboard) = when(keyCode) {
         KeyEvent.KEYCODE_VOLUME_UP -> d.volumeUp
@@ -103,11 +148,11 @@ class MainActivity : ComponentActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if(keyCode in consumedVolumeKeys) return true
         val d=dashboard
-        if(d != null && d.physical && !editing && !configuring && pendingRestore==null && hasWindowFocus() && event.repeatCount==0) {
+        if(d != null && d.physical && !editing && !configuring && pendingRestore==null && pendingLegacy==null && hasWindowFocus() && event.repeatCount==0) {
             val actions=volumeActions(keyCode,d)
             if(actions.isNotEmpty()) {
                 consumedVolumeKeys.add(keyCode)
-                save(d.apply(actions))
+                if(count(d,actions) && d.haptics)window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                 return true
             }
         }
@@ -123,16 +168,17 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun CounterScreen(d: Dashboard, edit: Boolean, setEdit:(Boolean)->Unit, save:(Dashboard)->Boolean, error:String?, setConfiguring:(Boolean)->Unit, export:()->Unit, restore:()->Unit) {
+@Composable private fun CounterScreen(d: Dashboard, edit: Boolean, setEdit:(Boolean)->Unit, save:(Dashboard)->Boolean, error:String?, setConfiguring:(Boolean)->Unit, export:()->Unit, restore:()->Unit, library:ProfileLibrary, saveProfiles:(ProfileLibrary)->Boolean, count:(Dashboard,List<Action>)->Boolean) {
     var menu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var add by remember { mutableStateOf(false) }
     var volume by remember { mutableStateOf(false) }
-    SideEffect { setConfiguring(menu || selected!=null || add || volume) }
+    var profiles by remember { mutableStateOf(false) }
+    SideEffect { setConfiguring(menu || selected!=null || add || volume || profiles) }
     val haptic=LocalHapticFeedback.current
     val latest by rememberUpdatedState(d)
     val latestSave by rememberUpdatedState(save)
-    BackHandler(edit || menu || selected!=null || add || volume) { if(volume) volume=false else if(add) add=false else if(selected!=null) selected=null else if(menu) menu=false else setEdit(false) }
+    BackHandler(edit || menu || selected!=null || add || volume) { if(profiles) profiles=false else if(volume) volume=false else if(add) add=false else if(selected!=null) selected=null else if(menu) menu=false else setEdit(false) }
     Column(Modifier.fillMaxSize().background(when(d.theme){"Mustang"->Color(0xFF241016);"Midnight"->Color(0xFF101010);else->Color(0xFF0B1422)}).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Text("FW",color=Color(0xFF91C8FF),fontWeight=FontWeight.Black,fontSize=22.sp)
@@ -141,6 +187,7 @@ class MainActivity : ComponentActivity() {
             Text(if(edit) "EDITING" else "LOCKED",color=if(edit) Color(0xFFFFA8A8) else Color(0xFF91C8FF),fontSize=11.sp)
             TextButton(onClick={menu=true}) { Text("Menu") }
         }
+        TextButton(onClick={profiles=true},modifier=Modifier.align(Alignment.CenterHorizontally)){Text(library.active.name+" ▾",maxLines=1,overflow=TextOverflow.Ellipsis)}
         if(error!=null) Text(error,color=Color(0xFFFFA8A8),modifier=Modifier.padding(12.dp))
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(8.dp)) {
             val density=LocalDensity.current
@@ -162,7 +209,7 @@ class MainActivity : ComponentActivity() {
                         if(edit) selected=b.id else when(b.kind) {
                             Kind.MENU -> menu=true
                             Kind.COUNTER -> selected=b.id
-                            Kind.BUTTON -> { if(latestSave(current.apply(b.actions)) && current.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                            Kind.BUTTON -> { if(count(current,b.actions) && current.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
                         }
                     }
                     Box(Modifier.zIndex(if(b.kind==Kind.MENU) 10000f else index.toFloat())
@@ -193,6 +240,7 @@ class MainActivity : ComponentActivity() {
     }
     if(menu) AlertDialog(onDismissRequest={menu=false},title={Text("Control panel")},text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
+            TextButton(onClick={menu=false;profiles=true}){Text("Dashboard profiles")}
             TextButton(onClick={setEdit(!edit);menu=false}) {Text(if(edit)"Lock layout" else "Edit layout")}
             TextButton(onClick={menu=false;add=true}) {Text("Add counter")}
             val hidden=latest.counters.filter{c->latest.bubbles.none{it.kind==Kind.COUNTER && it.counterId==c.id}}
@@ -205,6 +253,13 @@ class MainActivity : ComponentActivity() {
                 menu=false;setEdit(true)
             },enabled=d.counters.isNotEmpty()) {Text("Add button")}
             Row(verticalAlignment=Alignment.CenterVertically){Text("Haptics",Modifier.weight(1f));Switch(checked=d.haptics,onCheckedChange={save(latest.copy(haptics=it))})}
+            Row(verticalAlignment=Alignment.CenterVertically){Text("Sound feedback",Modifier.weight(1f));Switch(d.sound,{save(latest.copy(sound=it))})}
+            if(d.sound){
+                Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Click","Beep","Chime").forEach{style->FilterChip(d.soundStyle==style,{save(latest.copy(soundStyle=style))},{Text(style,fontSize=11.sp)},modifier=Modifier.weight(1f))}}
+                Text("Sound volume")
+                var loudness by remember(d.soundVolume){mutableFloatStateOf(d.soundVolume.toFloat())}
+                Slider(loudness,{loudness=it},onValueChangeFinished={save(latest.copy(soundVolume=loudness.toInt()))},valueRange=0f..100f)
+            }
             Row(verticalAlignment=Alignment.CenterVertically){Text("Snap positions",Modifier.weight(1f));Switch(d.snap,{save(latest.copy(snap=it))})}
             Text("Dashboard theme")
             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Falcon","Mustang","Midnight").forEach{theme->FilterChip(d.theme==theme,{save(latest.copy(theme=theme))},{Text(theme,fontSize=11.sp)},modifier=Modifier.weight(1f))}}
@@ -213,8 +268,8 @@ class MainActivity : ComponentActivity() {
             TextButton(onClick={
                 val m=latest.bubbles.first{it.kind==Kind.MENU};save(latest.move(m.id,.98f,.02f));menu=false
             }){Text("Recover floating menu")}
-            TextButton(onClick={menu=false;export()}){Text("Export backup")}
-            TextButton(onClick={menu=false;restore()}){Text("Restore backup")}
+            TextButton(onClick={menu=false;export()}){Text("Export all profiles")}
+            TextButton(onClick={menu=false;restore()}){Text("Import / restore backup")}
             Text("Preview • "+BuildConfig.VERSION_NAME+" • build "+BuildConfig.VERSION_CODE)
         }
     },confirmButton={TextButton(onClick={menu=false}){Text("Close")}})
@@ -224,6 +279,7 @@ class MainActivity : ComponentActivity() {
             confirmButton={TextButton(enabled=name.isNotBlank(),onClick={if(save(latest.addCounter(name.trim().take(80)))){add=false;setEdit(true)}}){Text("Add")}},
             dismissButton={TextButton(onClick={add=false}){Text("Cancel")}})
     }
+    if(profiles) ProfilesDialog(library,{profiles=false},{next->if(saveProfiles(next))profiles=false})
     if(volume) VolumeDialog(d,{volume=false},{next->if(save(next))volume=false})
     val b=d.bubbles.find{it.id==selected}
     if(b!=null) BubbleDialog(d,b,edit,{selected=null},{next->if(save(next))selected=null})
@@ -354,4 +410,48 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
         save(next)
     }){Text("Save")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
     if(remove || removeCounter)AlertDialog(onDismissRequest={remove=false;removeCounter=false},title={Text(if(removeCounter)"Delete counter?" else "Remove bubble?")},text={Text(if(removeCounter)"This removes the counter and all its assigned actions." else "The counter and its value are retained when removing only its display bubble.")},confirmButton={TextButton(onClick={save(if(removeCounter && c!=null)d.deleteCounter(c.id)else d.removeBubble(b.id))}){Text("Remove")}},dismissButton={TextButton(onClick={remove=false;removeCounter=false}){Text("Cancel")}})
+}
+
+@Composable private fun ProfilesDialog(library:ProfileLibrary,close:()->Unit,save:(ProfileLibrary)->Unit){
+    var mode by remember{mutableStateOf("")}
+    var name by remember{mutableStateOf("")}
+    var target by remember{mutableStateOf(library.activeId)}
+    var preset by remember{mutableStateOf(Preset.TALLY)}
+    val selected=library.profiles.firstOrNull{it.id==target}?:library.active
+    AlertDialog(onDismissRequest=close,title={Text("Dashboard profiles")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Text("Each dashboard keeps its own counts, layout, undo and settings.",fontSize=12.sp)
+            library.profiles.forEach{p->
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    RadioButton(p.id==target,{target=p.id;mode=""})
+                    Column(Modifier.weight(1f).clickable{target=p.id;mode=""}){
+                        Text(p.name,fontWeight=FontWeight.SemiBold)
+                        Text(if(p.id==library.activeId)"Active · ${p.dashboard.counters.size} counters" else "${p.dashboard.counters.size} counters",fontSize=12.sp)
+                    }
+                }
+            }
+            HorizontalDivider()
+            Row{
+                TextButton(enabled=library.profiles.size<30,onClick={mode="new";name=""}){Text("New")}
+                TextButton(enabled=library.profiles.size<30,onClick={mode="copy";name=(selected.name+" copy").take(80)}){Text("Duplicate")}
+                TextButton(onClick={mode="rename";name=selected.name}){Text("Rename")}
+            }
+            if(mode in listOf("new","copy","rename")){
+                OutlinedTextField(name,{name=it.take(80)},label={Text("Profile name")},singleLine=true)
+                if(mode=="new")Preset.entries.forEach{p->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(preset==p,{preset=p});Column{Text(p.title);Text(p.description,fontSize=12.sp)}}}
+                if(mode=="copy")Text("Duplicates current values, layout and settings; clears undo history.",fontSize=12.sp)
+                TextButton(enabled=name.isNotBlank(),onClick={
+                    save(when(mode){
+                        "new"->library.add(name,preset.create())
+                        "copy"->library.add(name,selected.dashboard.copy(undo=emptyList()))
+                        else->library.rename(selected.id,name)
+                    })
+                }){Text(if(mode=="rename")"Save name" else "Create profile")}
+            }
+            if(mode=="delete"){
+                Text("Permanently delete ${selected.name} and its counts? Export a backup first.",color=MaterialTheme.colorScheme.error)
+                Row{TextButton(onClick={save(library.remove(selected.id))}){Text("Delete profile")};TextButton(onClick={mode=""}){Text("Cancel")}}
+            }else TextButton(enabled=library.profiles.size>1,onClick={mode="delete"}){Text("Delete selected profile",color=MaterialTheme.colorScheme.error)}
+        }
+    },confirmButton={TextButton(onClick={save(library.select(target))}){Text("Open selected")}},dismissButton={TextButton(onClick=close){Text("Close")}})
 }
