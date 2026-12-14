@@ -40,6 +40,10 @@ internal data class BubblePose(val id:String,val width:Float,val height:Float,va
         return copy(width=(width*factor).coerceIn(48f,400f),height=(height*factor).coerceIn(48f,400f),
             cx=focusX+dx+panX,cy=focusY+dy+panY,angle=newAngle).bounded(cw,ch)
     }
+    fun snapPosition(cw:Float,ch:Float):BubblePose {
+        val nx=round(x(cw)*20f)/20f;val ny=round(y(ch)*20f)/20f
+        return copy(cx=(cw-width).coerceAtLeast(0f)*nx+width/2f,cy=(ch-height).coerceAtLeast(0f)*ny+height/2f).bounded(cw,ch)
+    }
     fun x(cw:Float)=if(cw>width)((cx-width/2f)/(cw-width)).coerceIn(0f,1f)else .5f
     fun y(ch:Float)=if(ch>height)((cy-height/2f)/(ch-height)).coerceIn(0f,1f)else .5f
     companion object {
