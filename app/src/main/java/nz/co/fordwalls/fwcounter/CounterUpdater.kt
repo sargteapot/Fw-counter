@@ -151,11 +151,18 @@ internal object CounterUpdater {
             }
             val hash=digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
             if(hash!=o.hash)throw SecurityException("APK checksum mismatch")
-            verify(c,file,o)
+            verifyIdentity(c,file,o)
             return file
         }catch(e:Exception){file.delete();throw e}
     }
     fun verify(c:Context,file:File,o:UpdateOffer){
+        if(file.length()!=o.size)throw SecurityException("APK size changed")
+        val digest=MessageDigest.getInstance("SHA-256")
+        file.inputStream().use{input->val b=ByteArray(65536);while(true){val n=input.read(b);if(n<0)break;digest.update(b,0,n)}}
+        if(digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}!=o.hash)throw SecurityException("APK checksum changed")
+        verifyIdentity(c,file,o)
+    }
+    private fun verifyIdentity(c:Context,file:File,o:UpdateOffer){
         if(!o.eligible(code(installed(c)),Build.VERSION.SDK_INT)||file.length()!=o.size)throw SecurityException("Update no longer eligible")
         val p=c.packageManager.getPackageArchiveInfo(file.absolutePath,flags())?:throw SecurityException("APK cannot be read")
         val a=p.applicationInfo?:throw SecurityException("Missing APK information")
