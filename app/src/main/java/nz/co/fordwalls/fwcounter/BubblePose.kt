@@ -1,0 +1,51 @@
+package nz.co.fordwalls.fwcounter
+
+import kotlin.math.*
+
+internal fun normalizeAngle(degrees:Float):Float =
+    if(!degrees.isFinite())0f else ((degrees%360f+540f)%360f)-180f
+
+/** All dimensions are in dp; the gesture is measured in stable canvas coordinates. */
+internal data class BubblePose(val id:String,val width:Float,val height:Float,val cx:Float,val cy:Float,val angle:Float){
+    private fun rotated(x:Float,y:Float,degrees:Float):Pair<Float,Float>{
+        val r=degrees*PI/180.0
+        return Pair((x*cos(r)-y*sin(r)).toFloat(),(x*sin(r)+y*cos(r)).toFloat())
+    }
+    fun contains(x:Float,y:Float,round:Boolean):Boolean{
+        val (lx,ly)=rotated(x-cx,y-cy,-angle)
+        if(abs(lx)>width/2f||abs(ly)>height/2f)return false
+        val short=min(width,height)
+        val radius=if(round)short/2f else (short*.32f).coerceIn(min(16f,short/2f),36f).coerceAtMost(short/2f)
+        val dx=(abs(lx)-(width/2f-radius)).coerceAtLeast(0f)
+        val dy=(abs(ly)-(height/2f-radius)).coerceAtLeast(0f)
+        return dx*dx+dy*dy<=radius*radius
+    }
+    private fun bounded(cw:Float,ch:Float):BubblePose{
+        val r=angle*PI/180.0;val c=abs(cos(r)).toFloat();val s=abs(sin(r)).toFloat()
+        val ex=max(width/2f,(width*c+height*s)/2f)
+        val ey=max(height/2f,(width*s+height*c)/2f)
+        fun limit(v:Float,half:Float,total:Float)=if(half*2f>=total)total/2f else v.coerceIn(half,total-half)
+        return copy(cx=limit(cx,ex,cw),cy=limit(cy,ey,ch))
+    }
+    fun gesture(focusX:Float,focusY:Float,panX:Float,panY:Float,zoom:Float,turn:Float,cw:Float,ch:Float):BubblePose{
+        val safeZoom=if(zoom.isFinite()&&zoom>0f)zoom else 1f
+        val newAngle=normalizeAngle(angle+turn)
+        val radians=newAngle*PI/180.0
+        val c=abs(cos(radians)).toFloat();val s=abs(sin(radians)).toFloat()
+        val maxScale=minOf(400f/width,400f/height,cw/width,ch/height,
+            cw/(width*c+height*s),ch/(width*s+height*c))
+        val minScale=max(48f/width,48f/height)
+        val factor=safeZoom.coerceIn(minScale,maxScale.coerceAtLeast(minScale))
+        val (dx,dy)=rotated((cx-focusX)*factor,(cy-focusY)*factor,turn)
+        return copy(width=(width*factor).coerceIn(48f,400f),height=(height*factor).coerceIn(48f,400f),
+            cx=focusX+dx+panX,cy=focusY+dy+panY,angle=newAngle).bounded(cw,ch)
+    }
+    fun x(cw:Float)=if(cw>width)((cx-width/2f)/(cw-width)).coerceIn(0f,1f)else .5f
+    fun y(ch:Float)=if(ch>height)((cy-height/2f)/(ch-height)).coerceIn(0f,1f)else .5f
+    companion object {
+        fun from(b:Bubble,cw:Float,ch:Float):BubblePose{
+            val w=b.width.toFloat().coerceAtMost(cw);val h=b.height.toFloat().coerceAtMost(ch)
+            return BubblePose(b.id,w,h,(cw-w)*b.x+w/2f,(ch-h)*b.y+h/2f,b.rotation)
+        }
+    }
+}

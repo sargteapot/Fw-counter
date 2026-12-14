@@ -33,7 +33,13 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -296,23 +302,57 @@ class MainActivity : ComponentActivity() {
             GlassTool(if(edit)"✓" else "✎",if(edit)"Lock layout" else "Edit layout",true,edit){setEdit(!edit)}
             GlassTool("☰",if(updateAvailable)"Menu, update available" else "Menu",true,updateAvailable){menu=true}
         }
-        if(edit) Text("EDIT · Drag to move · ↘ resize · Tap to customize",color=accent,fontSize=11.sp,modifier=Modifier.padding(horizontal=16.dp,vertical=3.dp))
+        if(edit) Text("EDIT · Drag · Pinch · Twist · Tap for settings",color=accent,fontSize=11.sp,modifier=Modifier.padding(horizontal=16.dp,vertical=3.dp))
         if(error!=null) Text(error,color=Color(0xFFFFA8A8),modifier=Modifier.padding(12.dp))
+        var gesturePose by remember(edit){mutableStateOf<BubblePose?>(null)}
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal=6.dp,vertical=3.dp)) {
             val density=LocalDensity.current
             val availableW=maxWidth
             val availableH=maxHeight
+            val cw=availableW.value;val ch=availableH.value
+            Box(Modifier.fillMaxSize().then(if(edit && cw>=48f && ch>=48f)Modifier.pointerInput(cw,ch,edit){
+                awaitEachGesture{
+                    val down=awaitFirstDown(requireUnconsumed=false)
+                    val px=with(density){down.position.x.toDp().value};val py=with(density){down.position.y.toDp().value}
+                    val target=latest.bubbles.asReversed().firstOrNull{it.kind!=Kind.MENU && BubblePose.from(it,cw,ch).contains(px,py,it.circle)}
+                    if(target==null)return@awaitEachGesture
+                    down.consume()
+                    var pose=BubblePose.from(target,cw,ch)
+                    var moved=false
+                    var accumulated=Offset.Zero
+                    var canceled=false
+                    try{
+                        do{
+                            val event=awaitPointerEvent()
+                            if(event.changes.any{it.isConsumed}){canceled=true;break}
+                            val pan=event.calculatePan()
+                            val multi=event.changes.count{it.pressed}>1
+                            accumulated+=pan
+                            if(!moved && (multi||accumulated.getDistance()>viewConfiguration.touchSlop))moved=true
+                            if(moved){
+                                val focus=event.calculateCentroid(useCurrent=false)
+                                if(focus.x.isFinite()&&focus.y.isFinite()){
+                                    pose=pose.gesture(with(density){focus.x.toDp().value},with(density){focus.y.toDp().value},
+                                        with(density){pan.x.toDp().value},with(density){pan.y.toDp().value},
+                                        if(multi)event.calculateZoom()else 1f,if(multi)event.calculateRotation()else 0f,cw,ch)
+                                    gesturePose=pose
+                                }
+                            }
+                            event.changes.forEach{it.consume()}
+                        }while(event.changes.any{it.pressed})
+                        if(!canceled){
+                            if(moved){
+                                val rounded=pose.copy(width=pose.width.roundToInt().toFloat(),height=pose.height.roundToInt().toFloat())
+                                latestSave(latest.transformBubble(target.id,rounded.width.toInt(),rounded.height.toInt(),rounded.x(cw),rounded.y(ch),rounded.angle))
+                            }else selected=target.id
+                        }
+                    }finally{gesturePose=null}
+                }
+            }else Modifier)){
             d.bubbles.filter{it.kind!=Kind.MENU}.forEachIndexed { index,b ->
                 key(b.id) {
-                    var draftW by remember(b.width,edit){mutableFloatStateOf(b.width.toFloat())}
-                    var draftH by remember(b.height,edit){mutableFloatStateOf(b.height.toFloat())}
-                    val w=draftW.dp.coerceAtMost(availableW)
-                    val h=draftH.dp.coerceAtMost(availableH)
-                    val travelX=(availableW-w).coerceAtLeast(0.dp)
-                    val travelY=(availableH-h).coerceAtLeast(0.dp)
-                    val px=with(density){travelX.toPx()}; val py=with(density){travelY.toPx()}
-                    var dragX by remember(b.x,edit) { mutableFloatStateOf(b.x) }
-                    var dragY by remember(b.y,edit) { mutableFloatStateOf(b.y) }
+                    val pose=gesturePose?.takeIf{it.id==b.id}?:BubblePose.from(b,cw,ch)
+                    val w=pose.width.dp;val h=pose.height.dp
                     val shape=if(b.circle) CircleShape else RoundedCornerShape((minOf(b.width,b.height)*.32f).coerceIn(16f,36f).dp)
                     val base=Color(b.color.toInt())
                     val ink=Color(b.textColor.toInt())
@@ -364,18 +404,11 @@ class MainActivity : ComponentActivity() {
                             Kind.BUTTON -> { if(count(current,b.actions,b.label.ifBlank{"Button"}) && current.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
                         }
                     }
-                    Box(Modifier.zIndex(index*2f)
-                        .offset { IntOffset((px*dragX).toInt(),(py*dragY).toInt()) }.size(w,h)
-                        .then(if(edit) Modifier.pointerInput(b.id,px,py) {
-                            detectDragGestures(onDragEnd={latestSave(latest.move(b.id,dragX,dragY))},onDragCancel={
-                                val old=latest.bubbles.firstOrNull{it.id==b.id}; if(old!=null){dragX=old.x;dragY=old.y}
-                            }) { change, amount ->
-                                change.consume()
-                                if(px>0) dragX=(dragX+amount.x/px).coerceIn(0f,1f)
-                                if(py>0) dragY=(dragY+amount.y/py).coerceIn(0f,1f)
-                            }
-                        } else Modifier)
-                        .clickable(interactionSource=interaction,indication=null,onClick=action)
+                    Box(Modifier.zIndex(index.toFloat())
+                        .offset { IntOffset(with(density){(pose.cx-pose.width/2f).dp.toPx()}.roundToInt(),
+                            with(density){(pose.cy-pose.height/2f).dp.toPx()}.roundToInt()) }.size(w,h)
+                        .graphicsLayer{rotationZ=pose.angle}
+                        .then(if(!edit)Modifier.clickable(interactionSource=interaction,indication=null,onClick=action)else Modifier)
                         .then(if(d.glass)Modifier.soapFilm(base,b.opacity,b.circle,edit,{contact},{dentDepth.value},b.borderWidth) else Modifier
                             .shadow(if(edit)2.dp else 4.dp,shape,clip=false)
                             .clip(shape).background(base.copy(alpha=b.opacity))
@@ -386,53 +419,8 @@ class MainActivity : ComponentActivity() {
                             Text(content,color=ink,fontSize=b.textSize.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,style=LocalTextStyle.current.copy(shadow=androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha=.45f),androidx.compose.ui.geometry.Offset(0f,1f),3f)))
                         }
                     }
-                    if(edit && availableW>=48.dp && availableH>=48.dp){
-                        // Separate overlay: resizing does not compete with the bubble's move/click gesture.
-                        val handle=32.dp
-                        var anchorX by remember{mutableFloatStateOf(0f)}
-                        var anchorY by remember{mutableFloatStateOf(0f)}
-                        val handleX=travelX*dragX+w-handle
-                        val handleY=travelY*dragY+h-handle
-                        Box(Modifier.zIndex(index*2f+1f)
-                            .offset{IntOffset(with(density){handleX.toPx()}.roundToInt(),with(density){handleY.toPx()}.roundToInt())}
-                            .size(handle)
-                            .pointerInput(b.id,availableW,availableH,edit,b.width,b.height,b.x,b.y){
-                                detectDragGestures(onDragStart={
-                                    anchorX=(availableW.value-draftW.coerceAtMost(availableW.value))*dragX
-                                    anchorY=(availableH.value-draftH.coerceAtMost(availableH.value))*dragY
-                                    draftW=draftW.coerceAtMost(availableW.value)
-                                    draftH=draftH.coerceAtMost(availableH.value)
-                                },onDragEnd={
-                                    val finalW=draftW.roundToInt().coerceIn(48,400)
-                                    val finalH=draftH.roundToInt().coerceIn(48,400)
-                                    val tx=(availableW.value-finalW).coerceAtLeast(0f)
-                                    val ty=(availableH.value-finalH).coerceAtLeast(0f)
-                                    val nx=if(tx>0f)(anchorX/tx).coerceIn(0f,1f) else 0f
-                                    val ny=if(ty>0f)(anchorY/ty).coerceIn(0f,1f) else 0f
-                                    if(!latestSave(latest.resizeBubble(b.id,finalW,finalH,nx,ny))){
-                                        val saved=latest.bubbles.firstOrNull{it.id==b.id}?:b
-                                        draftW=saved.width.toFloat();draftH=saved.height.toFloat();dragX=saved.x;dragY=saved.y
-                                    }else{draftW=finalW.toFloat();draftH=finalH.toFloat();dragX=nx;dragY=ny}
-                                },onDragCancel={
-                                    draftW=b.width.toFloat();draftH=b.height.toFloat();dragX=b.x;dragY=b.y
-                                }){change,delta->
-                                    change.consume()
-                                    val maxW=(availableW.value-anchorX).coerceIn(48f,400f)
-                                    val maxH=(availableH.value-anchorY).coerceIn(48f,400f)
-                                    draftW=(draftW+with(density){delta.x.toDp().value}).coerceIn(48f,maxW)
-                                    draftH=(draftH+with(density){delta.y.toDp().value}).coerceIn(48f,maxH)
-                                    val tx=(availableW.value-draftW).coerceAtLeast(0f)
-                                    val ty=(availableH.value-draftH).coerceAtLeast(0f)
-                                    dragX=if(tx>0f)(anchorX/tx).coerceIn(0f,1f)else 0f
-                                    dragY=if(ty>0f)(anchorY/ty).coerceIn(0f,1f)else 0f
-                                }
-                            }
-                            .semantics{contentDescription="Drag to resize bubble"}
-                            .padding(3.dp).clip(CircleShape)
-                            .background(Color(0xE627486A)).border(1.dp,Color.White.copy(alpha=.8f),CircleShape),
-                            contentAlignment=Alignment.Center){Text("↘",fontSize=17.sp,color=Color.White)}
-                    }
                 }
+            }
             }
         }
     }
@@ -549,8 +537,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
     var step by remember(b.id){mutableStateOf(c?.step?.toString() ?: "1")}
     var minimum by remember(b.id){mutableStateOf(c?.minimum?.toString() ?: "")}
     var maximum by remember(b.id){mutableStateOf(c?.maximum?.toString() ?: "")}
-    var width by remember(b.id){mutableFloatStateOf(b.width.toFloat())}
-    var height by remember(b.id){mutableFloatStateOf(b.height.toFloat())}
+
     var opacity by remember(b.id){mutableFloatStateOf(b.opacity)}
     var textSize by remember(b.id){mutableFloatStateOf(b.textSize.toFloat())}
     var circle by remember(b.id){mutableStateOf(b.circle)}
@@ -586,8 +573,8 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                 ActionEditor(d.counters,actions,{actions=it})
             }
             if(edit){
-                Text("Width");Slider(width,{width=it},valueRange=48f..400f)
-                Text("Height");Slider(height,{height=it},valueRange=48f..400f)
+                Text("Resize and rotate directly on the canvas with two fingers.",fontSize=12.sp)
+                TextButton(onClick={save(d.transformBubble(b.id,b.width,b.height,b.x,b.y,0f))}){Text("Reset rotation")}
                 Text("Opacity");Slider(opacity,{opacity=it},valueRange=.2f..1f)
                 Text("Text size");Slider(textSize,{textSize=it},valueRange=12f..72f)
                 Row(verticalAlignment=Alignment.CenterVertically){Text("Circular shape",Modifier.weight(1f));Switch(circle,{circle=it})}
@@ -621,7 +608,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                 next=d.recordValues(d.counters.map{if(it.id==c.id)configured else it},"Manual edit")
             } else next=d.apply(listOf(Action(c.id,Operation.SET,value.toLong())),"Manual edit")
         }
-        if(edit) next=next.copy(bubbles=next.bubbles.map{if(it.id!=b.id)it else it.copy(width=width.toInt(),height=height.toInt(),opacity=opacity,textSize=textSize.toInt(),circle=circle,color=color,textColor=textColor,borderWidth=borderWidth,label=if(b.kind==Kind.BUTTON)name else b.label,actions=if(b.kind==Kind.BUTTON)actions.map{it.action()}else b.actions)})
+        if(edit) next=next.copy(bubbles=next.bubbles.map{if(it.id!=b.id)it else it.copy(opacity=opacity,textSize=textSize.toInt(),circle=circle,color=color,textColor=textColor,borderWidth=borderWidth,label=if(b.kind==Kind.BUTTON)name else b.label,actions=if(b.kind==Kind.BUTTON)actions.map{it.action()}else b.actions)})
         save(next)
     }){Text("Save")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
     if(remove || removeCounter)AlertDialog(onDismissRequest={remove=false;removeCounter=false},title={Text(if(removeCounter)"Delete counter?" else "Remove bubble?")},text={Text(if(removeCounter)"This removes the counter and all its assigned actions." else "The counter and its value are retained when removing only its display bubble.")},confirmButton={TextButton(onClick={save(if(removeCounter && c!=null)d.deleteCounter(c.id)else d.removeBubble(b.id))}){Text("Remove")}},dismissButton={TextButton(onClick={remove=false;removeCounter=false}){Text("Cancel")}})

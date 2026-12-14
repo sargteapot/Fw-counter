@@ -114,4 +114,17 @@ class CounterModelTest {
         val colored=resized.copy(textColor=0xFF123456,borderWidth=0f)
         assertEquals(colored,Json.decodeFromString<Bubble>(Json.encodeToString(colored)))
     }
+    @Test fun pinchRotationPersistsWithoutChangingCounts(){
+        val d=Dashboard.starter();val b=d.bubbles.first()
+        val pose=BubblePose.from(b,360f,600f)
+        val zoom=pose.gesture(pose.cx,pose.cy,0f,0f,1.2f,30f,360f,600f)
+        assertTrue(zoom.width>pose.width)
+        assertEquals(30f,zoom.angle,.001f)
+        assertTrue(zoom.contains(zoom.cx,zoom.cy,b.circle))
+        val n=d.transformBubble(b.id,zoom.width.toInt(),zoom.height.toInt(),zoom.x(360f),zoom.y(600f),zoom.angle)
+        assertEquals(d.counters,n.counters)
+        assertEquals(30f,n.bubbles.first().rotation,.001f)
+        assertEquals(-90f,normalizeAngle(270f),.001f)
+        assertEquals(n,Json.decodeFromString<Dashboard>(Json.encodeToString(n)))
+    }
 }
