@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
                 val raw=bytes.toString(Charsets.UTF_8)
                 val root=json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject ?: error("Invalid backup")
                 if(root.containsKey("profiles")) pendingRestore=json.decodeFromString<ProfileLibrary>(raw)
-                else pendingLegacy=json.decodeFromString<Dashboard>(raw)
+                else { val legacy=json.decodeFromString<Dashboard>(raw); if(library==null)pendingRestore=ProfileLibrary.fromLegacy(legacy)else pendingLegacy=legacy }
             } catch (_:Exception) { error="Invalid, oversized or unsupported backup. Nothing changed." }
         }
     }
@@ -89,7 +89,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xFF91C8FF),background=Color(0xFF0B1422),surface=Color(0xFF152437))) {
                 val d=dashboard
-                if(d==null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),contentAlignment=Alignment.Center) { Text(error ?: "Loading…",color=Color.White) }
+                if(d==null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding(),contentAlignment=Alignment.Center) {
+                    Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(24.dp)) {
+                        Text(error ?: "Loading…",color=Color.White)
+                        if(error!=null)TextButton(onClick={importFile.launch(arrayOf("application/json","text/plain","application/octet-stream"))}){Text("Restore from backup")}
+                    }
+                }
                 else library?.let { lib ->
                     key(lib.activeId) {
                         CounterScreen(d,editing,{editing=it},::save,error,{configuring=it},
@@ -178,7 +183,7 @@ class MainActivity : ComponentActivity() {
     val haptic=LocalHapticFeedback.current
     val latest by rememberUpdatedState(d)
     val latestSave by rememberUpdatedState(save)
-    BackHandler(edit || menu || selected!=null || add || volume) { if(profiles) profiles=false else if(volume) volume=false else if(add) add=false else if(selected!=null) selected=null else if(menu) menu=false else setEdit(false) }
+    BackHandler(edit || menu || selected!=null || add || volume || profiles) { if(profiles) profiles=false else if(volume) volume=false else if(add) add=false else if(selected!=null) selected=null else if(menu) menu=false else setEdit(false) }
     Column(Modifier.fillMaxSize().background(when(d.theme){"Mustang"->Color(0xFF241016);"Midnight"->Color(0xFF101010);else->Color(0xFF0B1422)}).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
             Text("FW",color=Color(0xFF91C8FF),fontWeight=FontWeight.Black,fontSize=22.sp)
@@ -420,7 +425,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
     val selected=library.profiles.firstOrNull{it.id==target}?:library.active
     AlertDialog(onDismissRequest=close,title={Text("Dashboard profiles")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Text("Each dashboard keeps its own counts, layout, undo and settings.",fontSize=12.sp)
+            Text("Each dashboard keeps its own counts, layout, undo and settings. Export all profiles before downgrading or uninstalling.",fontSize=12.sp)
             library.profiles.forEach{p->
                 Row(verticalAlignment=Alignment.CenterVertically){
                     RadioButton(p.id==target,{target=p.id;mode=""})
