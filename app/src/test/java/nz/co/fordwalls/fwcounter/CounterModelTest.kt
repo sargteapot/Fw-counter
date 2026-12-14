@@ -91,4 +91,12 @@ class CounterModelTest {
         assertTrue(undone.apply(listOf(Action(d.counters.first().id))).redo.isEmpty())
         assertEquals(redone,Json.decodeFromString<Dashboard>(Json.encodeToString(redone)))
     }
+    @Test fun bubbleAppearanceDefaultsAndPersistence(){
+        val old=Dashboard.starter()
+        val legacy=Json.encodeToString(old)
+        assertTrue(Json.decodeFromString<Dashboard>(legacy).squish)
+        val configured=old.copy(glass=false,squish=false)
+        assertEquals(configured,Json.decodeFromString<Dashboard>(Json.encodeToString(configured)))
+        assertEquals(old.bubbles,configured.bubbles)
+    }
 }
