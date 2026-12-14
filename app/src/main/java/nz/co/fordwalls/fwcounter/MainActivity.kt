@@ -582,7 +582,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                 Text("Appearance",fontWeight=FontWeight.Bold)
                 Box(Modifier.fillMaxWidth().height(92.dp).background(Color(0xFF172B46),RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){
                     Box(Modifier.size(140.dp,76.dp).then(if(d.glass)Modifier.soapFilm(Color(color.toInt()),opacity,circle,false,{Offset.Unspecified},{0f},borderWidth)
-                        else Modifier.clip(if(circle)CircleShape else RoundedCornerShape(22.dp)).background(Color(color.toInt()).copy(alpha=opacity)),contentAlignment=Alignment.Center){
+                        else Modifier.clip(if(circle)CircleShape else RoundedCornerShape(22.dp)).background(Color(color.toInt()).copy(alpha=opacity))),contentAlignment=Alignment.Center){
                         Text(if(b.kind==Kind.COUNTER)value.ifBlank{"0"}else name.ifBlank{"+"},color=Color(textColor.toInt()),fontSize=textSize.coerceIn(12f,38f).sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                     }
                 }
