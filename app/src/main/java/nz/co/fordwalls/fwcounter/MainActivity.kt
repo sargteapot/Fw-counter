@@ -81,9 +81,9 @@ class MainActivity : ComponentActivity() {
     private var pendingLegacy by mutableStateOf<Dashboard?>(null)
     private var tone:ToneGenerator?=null
     private var toneVolume=-1
-    private var mappingOpen by mutableStateOf(false)
     private var learning by mutableStateOf(false)
     private var learnedKey by mutableStateOf<Int?>(null)
+    private var learningBubble by mutableStateOf<String?>(null)
     private var foreground=false
     private var mediaSession:MediaSession?=null
     private var mediaMask=-1L
@@ -143,11 +143,10 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme=darkColorScheme(primary=Color(0xFF91C8FF),background=Color(0xFF0B1422),surface=Color(0xFF152437))) {
                 val d=dashboard
                 val rootFocus=remember{FocusRequester()}
-                LaunchedEffect(mappingOpen){rootFocus.requestFocus()}
+                LaunchedEffect(Unit){rootFocus.requestFocus()}
                 SideEffect{refreshMediaSession()}
                 Box(Modifier.fillMaxSize().onPreviewKeyEvent{handlePhysicalEvent(it.nativeKeyEvent)}.focusRequester(rootFocus).focusable()){
-                if(d!=null && mappingOpen)KeyMappingScreen(d,learning,learnedKey,::save,{learning=false;learnedKey=null;mappingOpen=false},{learning=true;learnedKey=null;rootFocus.requestFocus()},{learning=false;learnedKey=null},{learnedKey=it;learning=false})
-                else if(d==null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding(),contentAlignment=Alignment.Center) {
+                if(d==null) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding(),contentAlignment=Alignment.Center) {
                     Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(24.dp)) {
                         Text(error ?: "Loading…",color=Color.White)
                         if(error!=null)TextButton(onClick={importFile.launch(arrayOf("application/json","text/plain","application/octet-stream"))}){Text("Restore from backup")}
@@ -157,7 +156,7 @@ class MainActivity : ComponentActivity() {
                     key(lib.activeId) {
                         CounterScreen(d,editing,{editing=it},::save,error,{configuring=it},
                             {exportFile.launch("FW-Counter-profiles.json")},{importFile.launch(arrayOf("application/json","text/plain","application/octet-stream"))},
-                            lib, { next -> if(saveLibrary(next)){editing=false;true}else false }, ::count, {updateOpen=true}, updateOffer!=null, {mappingOpen=true;learning=false;learnedKey=null})
+                            lib, { next -> if(saveLibrary(next)){editing=false;true}else false }, ::count, {updateOpen=true}, updateOffer!=null, learning, learnedKey, learningBubble, {id->learningBubble=id;learnedKey=null;learning=true;refreshMediaSession()}, {learning=false;learnedKey=null;learningBubble=null;refreshMediaSession()})
                     }
                 }
                 }
@@ -261,30 +260,32 @@ class MainActivity : ComponentActivity() {
         return true
     }
     private fun physicalAvailable():Boolean =
-        foreground && hasWindowFocus() && !editing && !configuring && !mappingOpen && !updateOpen &&
+        foreground && hasWindowFocus() && !editing && !configuring && !learning && !updateOpen &&
             pendingRestore==null && pendingLegacy==null && dashboard?.physical==true
-    private fun canLearn()=foreground && hasWindowFocus() && mappingOpen && learning
+    private fun canLearn()=foreground && learning && learningBubble!=null
     private fun handlePhysicalEvent(event:KeyEvent):Boolean{
         val code=event.keyCode
+        val shortcut=event.shortcutValue()
         val key=event.deviceId to code
         if(event.action==KeyEvent.ACTION_UP)return heldKeys.remove(key)
         if(event.action!=KeyEvent.ACTION_DOWN || !PhysicalKeys.allowed(code))return false
         if(key in heldKeys)return true
         if(canLearn()){
+            if(code in 57..60 || code in 113..118)return false
             heldKeys.add(key)
-            if(event.repeatCount==0){learnedKey=code;learning=false;refreshMediaSession()}
+            if(event.repeatCount==0){learnedKey=shortcut;learning=false;refreshMediaSession()}
             return true
         }
         val d=dashboard?:return false
         if(!physicalAvailable())return false
-        val actions=d.actionsForKey(code)
+        val actions=d.actionsForKey(shortcut)
         if(actions.isEmpty())return false
         heldKeys.add(key)
-        if(event.repeatCount==0)runPhysical(d,code,actions)
+        if(event.repeatCount==0)runPhysical(d,shortcut,actions)
         return true
     }
     private fun runPhysical(d:Dashboard,code:Int,actions:List<Action>){
-        if(count(d,actions,"Key: "+PhysicalKeys.label(code)) && d.haptics)
+        if(count(d,actions,"Key: "+Shortcuts.label(code)) && d.haptics)
             window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
     }
     private fun transportCommand(code:Int,alternate:Int?=null){
@@ -335,7 +336,7 @@ class MainActivity : ComponentActivity() {
         if(session.isActive!=(codes.isNotEmpty()))session.isActive=codes.isNotEmpty()
     }
     override fun onResume(){super.onResume();foreground=true;refreshMediaSession()}
-    override fun onPause(){foreground=false;heldKeys.clear();refreshMediaSession();super.onPause()}
+    override fun onPause(){foreground=false;learning=false;learnedKey=null;learningBubble=null;heldKeys.clear();refreshMediaSession();super.onPause()}
     override fun onDestroy(){mediaSession?.release();mediaSession=null;updateIo.shutdownNow();tone?.release();tone=null;super.onDestroy()}
     override fun onKeyDown(keyCode:Int,event:KeyEvent):Boolean =
         handlePhysicalEvent(event)||super.onKeyDown(keyCode,event)
@@ -348,7 +349,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun CounterScreen(d: Dashboard, edit: Boolean, setEdit:(Boolean)->Unit, save:(Dashboard)->Boolean, error:String?, setConfiguring:(Boolean)->Unit, export:()->Unit, restore:()->Unit, library:ProfileLibrary, saveProfiles:(ProfileLibrary)->Boolean, count:(Dashboard,List<Action>,String)->Boolean, openUpdates:()->Unit, updateAvailable:Boolean, openKeyMapping:()->Unit) {
+@Composable private fun CounterScreen(d: Dashboard, edit: Boolean, setEdit:(Boolean)->Unit, save:(Dashboard)->Boolean, error:String?, setConfiguring:(Boolean)->Unit, export:()->Unit, restore:()->Unit, library:ProfileLibrary, saveProfiles:(ProfileLibrary)->Boolean, count:(Dashboard,List<Action>,String)->Boolean, openUpdates:()->Unit, updateAvailable:Boolean, learning:Boolean, learnedKey:Int?, learningBubble:String?, startLearning:(String)->Unit, stopLearning:()->Unit) {
     var menu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var add by remember { mutableStateOf(false) }
@@ -384,6 +385,7 @@ class MainActivity : ComponentActivity() {
             GlassTool("↶","Undo",d.undo.isNotEmpty(),false){save(latest.undoLast())}
             GlassTool("↷","Redo",d.redo.isNotEmpty(),false){save(latest.redoLast())}
             GlassTool(if(edit)"✓" else "✎",if(edit)"Lock layout" else "Edit layout",true,edit){setEdit(!edit)}
+            GlassTool("eye",if(d.showHidden)"Hide hidden bubbles" else "Show hidden bubbles",true,d.showHidden){save(latest.copy(showHidden=!latest.showHidden))}
             GlassTool("☰",if(updateAvailable)"Menu, update available" else "Menu",true,updateAvailable){menu=true}
         }
         if(edit) Text("EDIT · Drag · Pinch · Twist · Tap for settings",color=accent,fontSize=11.sp,modifier=Modifier.padding(horizontal=16.dp,vertical=3.dp))
@@ -397,7 +399,7 @@ class MainActivity : ComponentActivity() {
                 awaitEachGesture{
                     val down=awaitFirstDown(requireUnconsumed=false)
                     val px=with(density){down.position.x.toDp().value};val py=with(density){down.position.y.toDp().value}
-                    val target=latest.bubbles.asReversed().firstOrNull{it.kind!=Kind.MENU && BubblePose.from(it,cw,ch).contains(px,py,it.circle)}
+                    val target=latest.visibleBubbles().asReversed().firstOrNull{ BubblePose.from(it,cw,ch).contains(px,py,it.circle)}
                     if(target==null)return@awaitEachGesture
                     down.consume()
                     var pose=BubblePose.from(target,cw,ch)
@@ -426,7 +428,7 @@ class MainActivity : ComponentActivity() {
                                         with(density){appliedPan.x.toDp().value},with(density){appliedPan.y.toDp().value},
                                         if(multi)event.calculateZoom()else 1f,turn,cw,ch)
                                     val settings=latest
-                                    val snap=if(settings.magnets)pose.magnetize(settings.bubbles.filter{it.kind!=Kind.MENU && it.id!=target.id}.map{BubblePose.from(it,cw,ch)},cw,ch,settings.magnetStrength.toFloat(),settings.snapAngle && hasTwisted)else MagneticAlignment(pose)
+                                    val snap=if(settings.magnets)pose.magnetize(settings.visibleBubbles().filter{it.id!=target.id}.map{BubblePose.from(it,cw,ch)},cw,ch,settings.magnetStrength.toFloat(),settings.snapAngle && hasTwisted)else MagneticAlignment(pose)
                                     alignmentPreview.value=snap
                                     gesturePreview.value=snap.pose
                                 }
@@ -452,7 +454,7 @@ class MainActivity : ComponentActivity() {
                     active?.guideY?.let{y->val p=y.dp.toPx();drawLine(guide,Offset(0f,p),Offset(size.width,p),strokeWidth=1.dp.toPx())}
                 }
             }
-            d.bubbles.filter{it.kind!=Kind.MENU}.forEachIndexed { index,b ->
+            d.visibleBubbles().forEachIndexed { index,b ->
                 key(b.id) {
                     val storedPose=rememberUpdatedState(BubblePose.from(b,cw,ch))
                     val bubbleId=b.id
@@ -529,6 +531,7 @@ class MainActivity : ComponentActivity() {
                             .then(if(edit || b.borderWidth>0f)Modifier.border(if(edit)1.dp else b.borderWidth.dp,Color.White.copy(alpha=if(edit).8f else .15f*b.opacity),shape)else Modifier))
                         ,contentAlignment=Alignment.Center) {
                         Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(4.dp)) {
+                            if(b.hidden)Text("Hidden",fontSize=9.sp,color=ink.copy(alpha=.72f),maxLines=1)
                             if(b.kind==Kind.COUNTER) Text(d.counters.find{it.id==b.counterId}?.name ?: "",color=ink,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                             Text(content,color=ink,fontSize=b.textSize.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,style=LocalTextStyle.current.copy(shadow=androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha=.45f),androidx.compose.ui.geometry.Offset(0f,1f),3f)))
                         }
@@ -572,7 +575,8 @@ class MainActivity : ComponentActivity() {
             }else Row(verticalAlignment=Alignment.CenterVertically){Text("Snap to position grid",Modifier.weight(1f));Switch(d.snap,{save(latest.copy(snap=it))})}
             Text("Dashboard theme")
             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Falcon","Mustang","Midnight").forEach{theme->FilterChip(d.theme==theme,{save(latest.copy(theme=theme))},{Text(theme,fontSize=11.sp)},modifier=Modifier.weight(1f))}}
-            TextButton(onClick={menu=false;openKeyMapping()}){Text("Bluetooth controller & keyboard")}
+            Row(verticalAlignment=Alignment.CenterVertically){Text("Physical controls",Modifier.weight(1f));Switch(d.physical,{save(latest.copy(physical=it))})}
+            Text("Assign controller or keyboard shortcuts inside each action bubble’s settings.",fontSize=12.sp)
             TextButton(onClick={menu=false;volume=true}){Text("Legacy volume actions")}
             Text("Physical controls: "+if(d.physical)"enabled" else "disabled",fontSize=12.sp)
             Row(verticalAlignment=Alignment.CenterVertically){Text("Soap-film bubbles",Modifier.weight(1f));Switch(d.glass,{save(latest.copy(glass=it))})}
@@ -594,7 +598,7 @@ class MainActivity : ComponentActivity() {
     if(profiles) ProfilesDialog(library,{profiles=false},{next->if(saveProfiles(next))profiles=false})
     if(volume) VolumeDialog(d,{volume=false},{next->if(save(next))volume=false})
     val b=d.bubbles.find{it.id==selected}
-    if(b!=null) BubbleDialog(d,b,edit,{selected=null},{next->if(save(next))selected=null})
+    if(b!=null) BubbleDialog(d,b,edit,{stopLearning();selected=null},{next->if(save(next)){stopLearning();selected=null}},learning && learningBubble==b.id,learnedKey.takeIf{learningBubble==b.id},{startLearning(b.id)},stopLearning)
 }
 
 private data class DraftAction(val id:String=newId(),val target:String,val op:Operation=Operation.ADD,val amount:String="1",val step:Boolean=false) {
@@ -652,7 +656,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
     },confirmButton={TextButton(enabled=(up+down).all{it.valid(d.counters)},onClick={save(d.copy(physical=enabled,volumeUp=up.map{it.action()},volumeDown=down.map{it.action()}))}){Text("Save")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
 }
 
-@Composable private fun BubbleDialog(d:Dashboard,b:Bubble,edit:Boolean,close:()->Unit,save:(Dashboard)->Unit) {
+@Composable private fun BubbleDialog(d:Dashboard,b:Bubble,edit:Boolean,close:()->Unit,save:(Dashboard)->Unit,learning:Boolean,learnedKey:Int?,learn:()->Unit,stopLearning:()->Unit) {
     val c=d.counters.find{it.id==b.counterId}
     var name by remember(b.id){mutableStateOf(c?.name ?: b.label)}
     var value by remember(b.id){mutableStateOf(c?.value?.toString() ?: "")}
@@ -670,11 +674,21 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
     val color=parseRgb(colorHex)?:b.color
     val textColor=parseRgb(textHex)?:b.textColor
     var actions by remember(b.id){mutableStateOf(b.actions.drafts())}
+    var hidden by remember(b.id){mutableStateOf(b.hidden)}
+    var shortcutText by remember(b.id){mutableStateOf(d.keyAssignments.filterValues{it==b.id}.keys.sorted().joinToString(", "){Shortcuts.label(it)})}
+    var physical by remember(b.id){mutableStateOf(d.physical)}
+    var replaceConflicts by remember(b.id,shortcutText){mutableStateOf(false)}
+    val parsed=remember(shortcutText){Shortcuts.parseList(shortcutText)}
+    val conflicts=parsed.values.filter{d.keyAssignments[it]!=null && d.keyAssignments[it]!=b.id}
+    val tooMany=(d.keyAssignments.filterValues{it!=b.id}+parsed.values.associateWith{b.id}).size>128
+    val shortcutsValid=parsed.errors.isEmpty() && !tooMany && (conflicts.isEmpty() || replaceConflicts)
+    LaunchedEffect(learnedKey){if(learnedKey!=null){shortcutText=Shortcuts.append(shortcutText,learnedKey);stopLearning()}}
+    DisposableEffect(b.id){onDispose{stopLearning()}}
     var remove by remember{mutableStateOf(false)}
     var removeCounter by remember{mutableStateOf(false)}
     val min=minimum.toLongOrNull();val max=maximum.toLongOrNull()
     val validBounds=(minimum.isBlank()||min!=null)&&(maximum.isBlank()||max!=null)&&(min==null||max==null||min<=max)
-    val valid=(!edit || (parseRgb(colorHex)!=null && parseRgb(textHex)!=null)) && when(b.kind){Kind.COUNTER->name.isNotBlank() && value.toLongOrNull()!=null && (!edit || (start.toLongOrNull()!=null && (step.toLongOrNull()?:0)>0 && validBounds)); Kind.BUTTON->actions.all{it.valid(d.counters)}; Kind.MENU->true}
+    val valid=(!edit || (parseRgb(colorHex)!=null && parseRgb(textHex)!=null)) && when(b.kind){Kind.COUNTER->name.isNotBlank() && value.toLongOrNull()!=null && (!edit || (start.toLongOrNull()!=null && (step.toLongOrNull()?:0)>0 && validBounds)); Kind.BUTTON->actions.all{it.valid(d.counters)} && shortcutsValid; Kind.MENU->true}
     AlertDialog(onDismissRequest=close,title={Text(if(edit)"Configure bubble" else "Counter value")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             if(b.kind==Kind.COUNTER){
@@ -694,8 +708,37 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                 OutlinedTextField(name,{name=it.take(32)},label={Text("Label")},singleLine=true)
                 Text("Actions execute in order and undo together.",fontSize=12.sp)
                 ActionEditor(d.counters,actions,{actions=it})
+                HorizontalDivider()
+                Text("Controller & keyboard",fontWeight=FontWeight.Bold)
+                Row(verticalAlignment=Alignment.CenterVertically){Text("Enable physical controls for this dashboard",Modifier.weight(1f));Switch(physical,{physical=it})}
+                Text("Select remote buttons or type comma-separated shortcuts. Modifier combinations are matched exactly.",fontSize=12.sp)
+                PhysicalKeys.quickCodes.chunked(2).forEach{row->
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        row.forEach{code->FilterChip(code in parsed.values,{shortcutText=if(code in parsed.values)Shortcuts.remove(shortcutText,code)else Shortcuts.append(shortcutText,code)},{Text(PhysicalKeys.label(code),fontSize=11.sp)},modifier=Modifier.weight(1f))}
+                        if(row.size==1)Spacer(Modifier.weight(1f))
+                    }
+                }
+                val captureFocus=remember{FocusRequester()}
+                val keyboard=androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+                OutlinedTextField(shortcutText,{shortcutText=it.take(2000).replace("\n",", ")},modifier=Modifier.fillMaxWidth(),label={Text("Keyboard / controller shortcuts")},placeholder={Text("A, Shift-A, Ctrl-B")},isError=parsed.errors.isNotEmpty(),minLines=2,maxLines=4)
+                Box(Modifier.fillMaxWidth().onPreviewKeyEvent{event->
+                    val e=event.nativeKeyEvent
+                    if(!learning)false else if(e.action==KeyEvent.ACTION_DOWN && e.repeatCount==0){
+                        if(PhysicalKeys.allowed(e.keyCode) && e.keyCode !in 57..60 && e.keyCode !in 113..118){
+                            shortcutText=Shortcuts.append(shortcutText,e.shortcutValue());stopLearning();true
+                        }else false
+                    }else PhysicalKeys.allowed(e.keyCode)
+                }.focusRequester(captureFocus).focusable()){
+                    TextButton(onClick={if(learning)stopLearning()else{keyboard?.hide();learn();captureFocus.requestFocus()}},modifier=Modifier.fillMaxWidth()){Text(if(learning)"Listening… press a key (tap to cancel)" else "Learn a key")}
+                }
+                TextButton(onClick={shortcutText=parsed.values.joinToString(", "){Shortcuts.label(it)}},enabled=parsed.errors.isEmpty()){Text("Format shortcuts")}
+                if(parsed.errors.isNotEmpty())Text("Unrecognized: "+parsed.errors.joinToString(", "),color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+                if(tooMany)Text("Dashboard shortcut limit reached.",color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+                if(conflicts.isNotEmpty())Row(verticalAlignment=Alignment.CenterVertically){Checkbox(replaceConflicts,{replaceConflicts=it});Text("Replace existing assignments for "+conflicts.joinToString(", "){Shortcuts.label(it)},fontSize=12.sp)}
+                Text("Assigned keys run this bubble's actions while the dashboard is locked. Media keys depend on Android routing.",fontSize=12.sp)
             }
             if(edit){
+                Row(verticalAlignment=Alignment.CenterVertically){Checkbox(hidden,{hidden=it});Column(Modifier.weight(1f)){Text("Hide bubble");Text("Still works while hidden. Reveal using the eye in the top bar.",fontSize=12.sp)}}
                 Text("Resize and rotate directly on the canvas with two fingers.",fontSize=12.sp)
                 TextButton(onClick={save(d.transformBubble(b.id,b.width,b.height,b.x,b.y,0f))}){Text("Reset rotation")}
                 Text("Opacity");Slider(opacity,{opacity=it},valueRange=.2f..1f)
@@ -731,7 +774,8 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                 next=d.recordValues(d.counters.map{if(it.id==c.id)configured else it},"Manual edit")
             } else next=d.apply(listOf(Action(c.id,Operation.SET,value.toLong())),"Manual edit")
         }
-        if(edit) next=next.copy(bubbles=next.bubbles.map{if(it.id!=b.id)it else it.copy(opacity=opacity,textSize=textSize.toInt(),circle=circle,color=color,textColor=textColor,borderWidth=borderWidth,label=if(b.kind==Kind.BUTTON)name else b.label,actions=if(b.kind==Kind.BUTTON)actions.map{it.action()}else b.actions)})
+        if(edit) next=next.copy(bubbles=next.bubbles.map{if(it.id!=b.id)it else it.copy(opacity=opacity,textSize=textSize.toInt(),circle=circle,color=color,textColor=textColor,borderWidth=borderWidth,hidden=hidden,label=if(b.kind==Kind.BUTTON)name else b.label,actions=if(b.kind==Kind.BUTTON)actions.map{it.action()}else b.actions)})
+        if(edit && b.kind==Kind.BUTTON)next=next.setBubbleKeys(b.id,parsed.values).copy(physical=physical)
         save(next)
     }){Text("Save")}},dismissButton={TextButton(onClick=close){Text("Cancel")}})
     if(remove || removeCounter)AlertDialog(onDismissRequest={remove=false;removeCounter=false},title={Text(if(removeCounter)"Delete counter?" else "Remove bubble?")},text={Text(if(removeCounter)"This removes the counter and all its assigned actions." else "The counter and its value are retained when removing only its display bubble.")},confirmButton={TextButton(onClick={save(if(removeCounter && c!=null)d.deleteCounter(c.id)else d.removeBubble(b.id))}){Text("Remove")}},dismissButton={TextButton(onClick={remove=false;removeCounter=false}){Text("Cancel")}})
@@ -830,7 +874,18 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
         .border(1.dp,Color.White.copy(alpha=if(active).45f else .18f),shape)
         .clickable(enabled=enabled,onClick=click)
         .semantics{contentDescription=label},contentAlignment=Alignment.Center){
-        Text(symbol,color=Color.White.copy(alpha=if(enabled)1f else .32f),fontSize=19.sp,fontWeight=FontWeight.Medium)
+        if(symbol=="eye")Canvas(Modifier.size(20.dp)){
+            val ink=Color.White.copy(alpha=if(enabled)1f else .32f)
+            val eye=androidx.compose.ui.graphics.Path().apply{
+                moveTo(0f,size.height*.5f)
+                quadraticTo(size.width*.5f,-size.height*.12f,size.width,size.height*.5f)
+                quadraticTo(size.width*.5f,size.height*1.12f,0f,size.height*.5f)
+                close()
+            }
+            drawPath(eye,ink,style=androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
+            drawCircle(ink,radius=size.width*.13f)
+            if(!active)drawLine(ink,Offset(size.width*.1f,size.height*.1f),Offset(size.width*.9f,size.height*.9f),strokeWidth=1.7.dp.toPx())
+        }else Text(symbol,color=Color.White.copy(alpha=if(enabled)1f else .32f),fontSize=19.sp,fontWeight=FontWeight.Medium)
     }
 }
 
@@ -869,70 +924,10 @@ private fun parseRgb(value:String):Long? {
     }
 }
 
-@Composable private fun KeyMappingScreen(d:Dashboard,learning:Boolean,candidate:Int?,save:(Dashboard)->Boolean,close:()->Unit,learn:()->Unit,cancel:()->Unit,choose:(Int)->Unit){
-    val buttons=d.bubbles.filter{it.kind==Kind.BUTTON}
-    var selected by remember{mutableStateOf(buttons.firstOrNull()?.id)}
-    val chosen=buttons.firstOrNull{it.id==selected}
-    val existing=candidate?.let{d.keyAssignments[it]}
-    val legacy=candidate?.let{it !in d.keyAssignments && (it==24 && d.volumeUp.isNotEmpty() || it==25 && d.volumeDown.isNotEmpty())}?:false
-    BackHandler{if(learning||candidate!=null)cancel()else close()}
-    Column(Modifier.fillMaxSize().background(Color(0xFF0B1422)).safeDrawingPadding()){
-        Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){
-            Text("Physical controls",fontSize=21.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-            TextButton(onClick=close){Text("Done")}
-        }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Row(verticalAlignment=Alignment.CenterVertically){
-                Text("Enable on locked dashboard",Modifier.weight(1f))
-                Switch(d.physical,{save(d.copy(physical=it))})
-            }
-            Text("Pair your Bluetooth remote or keyboard in Android settings first. Each key runs the assigned bubble's current actions once per press.",fontSize=13.sp)
-            Text("Choose an action bubble",fontWeight=FontWeight.Bold)
-            if(buttons.isEmpty())Text("Add a button to the dashboard first.")
-            buttons.forEachIndexed{index,b->
-                Row(Modifier.fillMaxWidth().clickable{selected=b.id;cancel()},verticalAlignment=Alignment.CenterVertically){
-                    RadioButton(selected==b.id,{selected=b.id;cancel()})
-                    Column(Modifier.weight(1f)){
-                        Text(b.label.ifBlank{"Button "+(index+1)})
-                        Text(d.keyAssignments.filterValues{it==b.id}.keys.sorted().joinToString{PhysicalKeys.label(it)}.ifBlank{"No keys assigned"},fontSize=12.sp)
-                    }
-                }
-            }
-            if(chosen!=null){
-                HorizontalDivider()
-                Button(onClick=learn,enabled=!learning,modifier=Modifier.fillMaxWidth()){Text(if(learning)"Listening… press a physical key" else "Learn a key")}
-                if(learning)TextButton(onClick=cancel){Text("Cancel listening")}
-                Text("Or select a common remote / keyboard key",fontSize=13.sp)
-                PhysicalKeys.quickCodes.chunked(3).forEach{row->
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                        row.forEach{code->FilterChip(candidate==code,{choose(code)},{Text(PhysicalKeys.label(code),fontSize=11.sp)},modifier=Modifier.weight(1f))}
-                        repeat(3-row.size){Spacer(Modifier.weight(1f))}
-                    }
-                }
-                if(candidate!=null){
-                    Card(Modifier.fillMaxWidth()){
-                        Column(Modifier.padding(12.dp)){
-                            Text("Assign "+PhysicalKeys.label(candidate)+" to "+chosen.label.ifBlank{"button"},fontWeight=FontWeight.Bold)
-                            if(existing!=null && existing!=chosen.id)Text("This replaces its existing bubble assignment.")
-                            if(legacy)Text("This overrides the legacy volume action while the key is assigned.")
-                            Button(enabled=existing!=chosen.id && (existing!=null || d.keyAssignments.size<128),onClick={if(save(d.assignKey(candidate,chosen.id)))cancel()}){
-                                Text(if(existing!=null && existing!=chosen.id || legacy)"Replace assignment" else if(existing==chosen.id)"Already assigned" else "Assign key")
-                            }
-                        }
-                    }
-                }
-            }
-            HorizontalDivider()
-            Text("Current mappings",fontWeight=FontWeight.Bold)
-            if(d.keyAssignments.isEmpty())Text("No bubble key mappings yet.",fontSize=13.sp)
-            d.keyAssignments.toSortedMap().forEach{(code,id)->
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    Column(Modifier.weight(1f)){Text(PhysicalKeys.label(code));Text(buttons.firstOrNull{it.id==id}?.label?.ifBlank{"Button"}?:"Button",fontSize=12.sp)}
-                    TextButton(onClick={save(d.unassignKey(code))}){Text("Remove")}
-                }
-            }
-            Text("Media buttons depend on Android's routing and may temporarily take priority over your music app while this dashboard is active. Counter releases its media session outside the active screen. System-reserved keys cannot be assigned.",fontSize=12.sp,color=Color(0xFFB9DCFF))
-            Spacer(Modifier.height(12.dp))
-        }
-    }
+
+private fun KeyEvent.shortcutValue():Int {
+    val mask=(if(isShiftPressed)Shortcuts.SHIFT else 0) or
+        (if(isCtrlPressed)Shortcuts.CTRL else 0) or (if(isAltPressed)Shortcuts.ALT else 0) or
+        (if(isMetaPressed)Shortcuts.META else 0)
+    return Shortcuts.pack(keyCode,mask)
 }

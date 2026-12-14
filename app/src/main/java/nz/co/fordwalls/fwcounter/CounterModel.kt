@@ -20,7 +20,7 @@ fun newId() = UUID.randomUUID().toString()
     val label: String = "", val actions: List<Action> = emptyList(),
     val x: Float = 0.5f, val y: Float = 0.5f, val width: Int = 104, val height: Int = 72,
     val color: Long = 0xFF175CA7, val opacity: Float = 1f, val textSize: Int = 26, val circle: Boolean = false,
-    val textColor:Long = 0xFFFFFFFF, val borderWidth:Float = 1.2f, val rotation:Float = 0f
+    val textColor:Long = 0xFFFFFFFF, val borderWidth:Float = 1.2f, val rotation:Float = 0f, val hidden:Boolean = false
 ) {
     init { require(x in 0f..1f && y in 0f..1f && width in 48..400 && height in 48..400 &&
         opacity in 0.2f..1f && textSize in 12..72 && textColor in 0xFF000000L..0xFFFFFFFFL && borderWidth in 0f..4f && rotation in -180f..180f) }
@@ -35,12 +35,12 @@ fun newId() = UUID.randomUUID().toString()
     val sound: Boolean = false, val soundStyle: String = "Click", val soundVolume: Int = 45,
     val redo:List<Map<String,Long>> = emptyList(), val history:List<CountEvent> = emptyList(), val glass:Boolean = true, val squish:Boolean = true,
     val magnets:Boolean = false, val snapAngle:Boolean = true, val magnetStrength:Int = 8,
-    val keyAssignments:Map<Int,String> = emptyMap()
+    val keyAssignments:Map<Int,String> = emptyMap(), val showHidden:Boolean = false
 ) {
     init {
         require(magnetStrength in 3..20 && soundStyle in listOf("Click","Beep","Chime") && soundVolume in 0..100 && theme in listOf("Falcon", "Mustang", "Midnight") && schema == 1 && counters.map { it.id }.distinct().size == counters.size &&
             bubbles.map { it.id }.distinct().size == bubbles.size && bubbles.count { it.kind == Kind.MENU } == 1)
-        require(keyAssignments.size<=128 && keyAssignments.all{(key,id)->PhysicalKeys.allowed(key) && bubbles.any{it.id==id && it.kind==Kind.BUTTON}})
+        require(keyAssignments.size<=128 && keyAssignments.all{(key,id)->Shortcuts.valid(key) && bubbles.any{it.id==id && it.kind==Kind.BUTTON}})
         val ids = counters.map { it.id }.toSet()
         require(bubbles.all { b -> (b.kind != Kind.COUNTER || b.counterId in ids) && b.actions.all { it.counterId in ids } })
         require((volumeUp + volumeDown).all { it.counterId in ids })
@@ -104,10 +104,17 @@ fun newId() = UUID.randomUUID().toString()
         return copy(bubbles=bubbles+b.copy(id=newId(),x=position(if(b.x>.9f)b.x-.1f else b.x+.08f),y=position(if(b.y>.9f)b.y-.1f else b.y+.08f)))
     }
     fun assignKey(code:Int,bubbleId:String):Dashboard {
-        require(PhysicalKeys.allowed(code) && bubbles.any{it.id==bubbleId && it.kind==Kind.BUTTON})
+        require(Shortcuts.valid(code) && bubbles.any{it.id==bubbleId && it.kind==Kind.BUTTON})
         return copy(keyAssignments=keyAssignments+(code to bubbleId))
     }
     fun unassignKey(code:Int)=copy(keyAssignments=keyAssignments-code)
+    fun visibleBubbles()=bubbles.filter{it.kind!=Kind.MENU && (!it.hidden || showHidden)}
+    fun setBubbleKeys(bubbleId:String,keys:Collection<Int>):Dashboard{
+        require(bubbles.any{it.id==bubbleId && it.kind==Kind.BUTTON} && keys.all{Shortcuts.valid(it)})
+        val next=keyAssignments.filterValues{it!=bubbleId}+keys.distinct().associateWith{bubbleId}
+        require(next.size<=128)
+        return copy(keyAssignments=next)
+    }
     fun actionsForKey(code:Int):List<Action>{
         val assigned=keyAssignments[code]
         if(assigned!=null)return bubbles.firstOrNull{it.id==assigned && it.kind==Kind.BUTTON}?.actions.orEmpty()

@@ -177,4 +177,26 @@ class CounterModelTest {
         assertFalse(PhysicalKeys.allowed(3));assertFalse(PhysicalKeys.allowed(4));assertFalse(PhysicalKeys.allowed(26))
         assertEquals(bound,Json.decodeFromString<Dashboard>(Json.encodeToString(bound)))
     }
+    @Test fun shortcutsAndHiddenBubblesRemainFunctional(){
+        val d=Dashboard.starter()
+        val b=d.bubbles.first{it.kind==Kind.BUTTON}
+        val display=d.bubbles.first{it.kind==Kind.COUNTER}
+        val a=Shortcuts.parse("A")!!
+        val shifted=Shortcuts.parse("Shift-A")!!
+        val ctrl=Shortcuts.parse("Ctrl-Shift-B")!!
+        assertNotEquals(a,shifted)
+        assertEquals(ctrl,Shortcuts.parse(Shortcuts.label(ctrl)))
+        assertEquals(listOf(a,shifted,87),Shortcuts.parseList("A, Shift-A, next track, A").values)
+        assertEquals("A, Shift-A",Shortcuts.append("A",shifted))
+        assertTrue(Shortcuts.parseList("A, nonsense").errors.isNotEmpty())
+        val hidden=d.setBubbleKeys(b.id,listOf(a,shifted,87)).copy(bubbles=d.bubbles.map{
+            if(it.id==b.id||it.id==display.id)it.copy(hidden=true)else it})
+        assertFalse(hidden.visibleBubbles().any{it.id==b.id||it.id==display.id})
+        assertTrue(hidden.copy(showHidden=true).visibleBubbles().any{it.id==b.id})
+        assertEquals(b.actions,hidden.actionsForKey(shifted))
+        val counted=hidden.apply(hidden.actionsForKey(a))
+        assertEquals(1L,counted.counters.first().value)
+        assertEquals(hidden,Json.decodeFromString<Dashboard>(Json.encodeToString(hidden)))
+        assertTrue(hidden.removeBubble(b.id).actionsForKey(shifted).isEmpty())
+    }
 }
