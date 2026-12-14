@@ -306,7 +306,7 @@ class MainActivity : ComponentActivity() {
         if(edit) Text("EDIT · Drag · Pinch · Twist · Tap for settings",color=accent,fontSize=11.sp,modifier=Modifier.padding(horizontal=16.dp,vertical=3.dp))
         if(error!=null) Text(error,color=Color(0xFFFFA8A8),modifier=Modifier.padding(12.dp))
         var gesturePose by remember(edit){mutableStateOf<BubblePose?>(null)}
-        var alignment by remember(edit){mutableStateOf<Alignment?>(null)}
+        var alignment by remember(edit){mutableStateOf<MagneticAlignment?>(null)}
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal=6.dp,vertical=3.dp)) {
             val density=LocalDensity.current
             val availableW=maxWidth
@@ -341,7 +341,7 @@ class MainActivity : ComponentActivity() {
                                         with(density){pan.x.toDp().value},with(density){pan.y.toDp().value},
                                         if(multi)event.calculateZoom()else 1f,turn,cw,ch)
                                     val settings=latest
-                                    val snap=if(settings.magnets)pose.magnetize(settings.bubbles.filter{it.kind!=Kind.MENU && it.id!=target.id}.map{BubblePose.from(it,cw,ch)},cw,ch,settings.magnetStrength.toFloat(),settings.snapAngle && hasTwisted)else Alignment(pose)
+                                    val snap=if(settings.magnets)pose.magnetize(settings.bubbles.filter{it.kind!=Kind.MENU && it.id!=target.id}.map{BubblePose.from(it,cw,ch)},cw,ch,settings.magnetStrength.toFloat(),settings.snapAngle && hasTwisted)else MagneticAlignment(pose)
                                     alignment=snap
                                     gesturePose=snap.pose
                                 }
