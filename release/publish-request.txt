@@ -1,3 +1,4 @@
 owner-confirmed-independent-encrypted-recovery=true
 candidate-run=49256709869
 2026-12-14: first signed public alpha, owner confirmed separate recovery backup and password. Candidate passed build, tests, lint, package and permanent signer verification.
+Retry after correcting push-event request detection; previous signed run 49257173649 skipped publication.
