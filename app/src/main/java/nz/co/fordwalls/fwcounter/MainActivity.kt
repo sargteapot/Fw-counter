@@ -93,14 +93,32 @@ class MainActivity : ComponentActivity() {
             else { dashboard=d; error=null; true }
         } catch (_:Exception) { error="Save failed; change not applied."; false }
     }
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    private val consumedVolumeKeys = mutableSetOf<Int>()
+    private fun volumeActions(keyCode: Int, d: Dashboard) = when(keyCode) {
+        KeyEvent.KEYCODE_VOLUME_UP -> d.volumeUp
+        KeyEvent.KEYCODE_VOLUME_DOWN -> d.volumeDown
+        else -> emptyList()
+    }
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if(keyCode in consumedVolumeKeys) return true
         val d=dashboard
-        val a=when(event.keyCode) { KeyEvent.KEYCODE_VOLUME_UP -> d?.volumeUp; KeyEvent.KEYCODE_VOLUME_DOWN -> d?.volumeDown; else -> null }
-        if(d != null && d.physical && !editing && !a.isNullOrEmpty()) {
-            if(event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) save(d.apply(a))
-            return true
+        if(d != null && d.physical && !editing && hasWindowFocus() && event.repeatCount==0) {
+            val actions=volumeActions(keyCode,d)
+            if(actions.isNotEmpty()) {
+                consumedVolumeKeys.add(keyCode)
+                save(d.apply(actions))
+                return true
+            }
         }
-        return super.dispatchKeyEvent(event)
+        return super.onKeyDown(keyCode,event)
+    }
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if(consumedVolumeKeys.remove(keyCode)) return true
+        return super.onKeyUp(keyCode,event)
+    }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if(!hasFocus) consumedVolumeKeys.clear()
     }
 }
 
@@ -145,7 +163,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     Box(Modifier.zIndex(if(b.kind==Kind.MENU) 10000f else 0f)
-                        .offset(x=travelX*dragX,y=travelY*dragY).size(w,h)
+                        .offset { IntOffset((px*dragX).toInt(),(py*dragY).toInt()) }.size(w,h)
                         .then(if(edit) Modifier.pointerInput(b.id,px,py) {
                             detectDragGestures(onDragEnd={latestSave(latest.move(b.id,dragX,dragY))},onDragCancel={
                                 val old=latest.bubbles.firstOrNull{it.id==b.id}; if(old!=null){dragX=old.x;dragY=old.y}
