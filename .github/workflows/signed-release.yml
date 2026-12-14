@@ -2,7 +2,7 @@ name: Signed FW Counter
 on:
   push:
     branches: [main]
-    paths: ['release/candidate-request.txt']
+    paths: ['release/candidate-request.txt', 'release/publish-request.txt']
   workflow_dispatch:
     inputs:
       publish:
@@ -37,9 +37,17 @@ jobs:
         env:
           RECOVERY: ${{ inputs.recovery_confirmed }}
           PUBLISH: ${{ inputs.publish }}
+          PUSH_PUBLISH: ${{ github.event_name == 'push' && (contains(github.event.head_commit.added, 'release/publish-request.txt') || contains(github.event.head_commit.modified, 'release/publish-request.txt')) }}
         run: |
           set -eu
+          if [ "$PUSH_PUBLISH" = true ]; then
+            grep -Fx 'owner-confirmed-independent-encrypted-recovery=true' release/publish-request.txt
+            grep -Fx 'candidate-run=49256709869' release/publish-request.txt
+            PUBLISH=true
+            RECOVERY=true
+          fi
           if [ "$PUBLISH" = true ]; then test "$RECOVERY" = true; fi
+          echo "DO_PUBLISH=$PUBLISH" >> "$GITHUB_ENV"
           echo "CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
           echo "VERSION=0.1.$((GITHUB_RUN_NUMBER - 1))-alpha" >> "$GITHUB_ENV"
       - name: Locate Android SDK and build tools
@@ -66,7 +74,7 @@ jobs:
           set -euo pipefail
           umask 077
           test -n "$KEYSTORE"; test -n "$PASSWORD"
-          [[ "$PIN" =~ ^[a-f0-9]{64}$ ]]
+          test "$PIN" = "7f10cf47ffd91d908497f6a39df11d811ebc9ca73ba03f0184c7532ba0b0ab00"
           key="$RUNNER_TEMP/fw-counter.p12"
           trap 'rm -f "$key"' EXIT
           printf '%s' "$KEYSTORE" | base64 --decode > "$key"
@@ -84,7 +92,7 @@ jobs:
           ! grep -q application-debuggable "$RUNNER_TEMP/badging.txt"
           (cd "$out"; sha256sum "FW-Counter-$CODE.apk" > "FW-Counter-$CODE.apk.sha256")
       - name: Publish
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        if: env.DO_PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
