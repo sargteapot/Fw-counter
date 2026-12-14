@@ -20,11 +20,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.geometry.Offset
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -310,12 +312,44 @@ class MainActivity : ComponentActivity() {
                     val shape=if(b.circle) CircleShape else RoundedCornerShape((minOf(b.width,b.height)*.32f).coerceIn(16f,36f).dp)
                     val base=Color(b.color.toInt())
                     val interaction=remember{MutableInteractionSource()}
-                    val pressed by interaction.collectIsPressedAsState()
-                    val squishing=pressed && !edit
-                    val squashWidth by animateFloatAsState(if(squishing)1.075f else 1f,
-                        animationSpec=spring(dampingRatio=if(squishing).8f else .43f,stiffness=if(squishing)750f else 420f),label="bubble width")
-                    val squashHeight by animateFloatAsState(if(squishing).86f else 1f,
-                        animationSpec=spring(dampingRatio=if(squishing).8f else .43f,stiffness=if(squishing)750f else 420f),label="bubble height")
+                    val dentDepth=remember{Animatable(0f)}
+                    var contact by remember{mutableStateOf(Offset.Unspecified)}
+                    LaunchedEffect(interaction,edit,d.squish,d.glass){
+                        dentDepth.snapTo(0f)
+                        contact=Offset.Unspecified
+                        if(!edit && d.squish && d.glass){
+                            var active:PressInteraction.Press?=null
+                            var motion:Job?=null
+                            interaction.interactions.collect{event->
+                                when(event){
+                                    is PressInteraction.Press->{
+                                        active=event
+                                        contact=event.pressPosition
+                                        motion?.cancel()
+                                        motion=launch{dentDepth.animateTo(1f,spring(dampingRatio=.87f,stiffness=1100f))}
+                                    }
+                                    is PressInteraction.Release->if(event.press==active){
+                                        active=null
+                                        motion?.cancel()
+                                        motion=launch{
+                                            // Give a quick tap a visible indentation before the rebound.
+                                            if(dentDepth.value<.40f)dentDepth.animateTo(.68f,spring(dampingRatio=.95f,stiffness=1800f))
+                                            dentDepth.animateTo(0f,spring(dampingRatio=.52f,stiffness=380f))
+                                            contact=Offset.Unspecified
+                                        }
+                                    }
+                                    is PressInteraction.Cancel->if(event.press==active){
+                                        active=null
+                                        motion?.cancel()
+                                        motion=launch{
+                                            dentDepth.animateTo(0f,spring(dampingRatio=.75f,stiffness=650f))
+                                            contact=Offset.Unspecified
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     val content=when(b.kind) { Kind.COUNTER -> d.counters.find{it.id==b.counterId}?.value?.toString() ?: "—"; else -> b.label }
                     val action: () -> Unit = {
                         val current=latest
@@ -337,8 +371,7 @@ class MainActivity : ComponentActivity() {
                             }
                         } else Modifier)
                         .clickable(interactionSource=interaction,indication=null,onClick=action)
-                        .graphicsLayer{scaleX=if(d.squish)squashWidth else 1f;scaleY=if(d.squish)squashHeight else 1f}
-                        .then(if(d.glass)Modifier.soapFilm(base,b.opacity,b.circle,edit) else Modifier
+                        .then(if(d.glass)Modifier.soapFilm(base,b.opacity,b.circle,edit,{contact},{dentDepth.value}) else Modifier
                             .shadow(if(edit)2.dp else 4.dp,shape,clip=false)
                             .clip(shape).background(base.copy(alpha=b.opacity))
                             .border(1.dp,Color.White.copy(alpha=if(edit).8f else .15f*b.opacity),shape))
@@ -381,7 +414,7 @@ class MainActivity : ComponentActivity() {
             TextButton(onClick={menu=false;volume=true}){Text("Volume button controls")}
             Text("Volume control: "+if(d.physical)"enabled" else "disabled",fontSize=12.sp)
             Row(verticalAlignment=Alignment.CenterVertically){Text("Soap-film bubbles",Modifier.weight(1f));Switch(d.glass,{save(latest.copy(glass=it))})}
-            Row(verticalAlignment=Alignment.CenterVertically){Text("Springy squish animation",Modifier.weight(1f));Switch(d.squish,{save(latest.copy(squish=it))})}
+            Row(verticalAlignment=Alignment.CenterVertically){Text("Fingertip membrane dent",Modifier.weight(1f));Switch(d.squish,{save(latest.copy(squish=it))})}
             Text("Menu is fixed in the top bar, leaving the entire canvas for counting.",fontSize=12.sp)
             TextButton(onClick={menu=false;export()}){Text("Export all profiles")}
             TextButton(onClick={menu=false;restore()}){Text("Import / restore backup")}

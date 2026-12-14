@@ -5,6 +5,8 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
+import kotlin.math.exp
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -18,7 +20,7 @@ import androidx.compose.ui.unit.dp
  * Thin-film-inspired surface. All brushes and reflection paths are cached at
  * the measured size. No bitmap, shader dependency, blur or continuous animation.
  */
-internal fun Modifier.soapFilm(tint:Color,opacity:Float,round:Boolean,editing:Boolean)=drawWithCache {
+internal fun Modifier.soapFilm(tint:Color,opacity:Float,round:Boolean,editing:Boolean,contact:()->Offset,depth:()->Float)=drawWithCache {
     val w=size.width
     val h=size.height
     val short=minOf(w,h)
@@ -74,6 +76,15 @@ internal fun Modifier.soapFilm(tint:Color,opacity:Float,round:Boolean,editing:Bo
         start=Offset(w*.95f,h*.57f),end=Offset(w*.53f,h*.97f))
     val rim=1.2.dp.toPx().coerceAtMost(short*.05f)
     fun insetSize(inset:Float)=Size((w-2*inset).coerceAtLeast(0f),(h-2*inset).coerceAtLeast(0f))
+    // The dent is a local optical displacement, not a layout transform.
+    // The rest of the film and the exterior rim stay at the measured size.
+    val dentRadius=(short*.30f).coerceAtLeast(1f)
+    fun bend(point:Offset,center:Offset,amount:Float):Offset {
+        val delta=point-center
+        val dist=delta.getDistance()
+        val weight=exp(-((dist/dentRadius)*(dist/dentRadius))*1.6f)
+        return point+delta*(amount*.21f*weight)
+    }
     onDrawBehind {
         if(w<=0f || h<=0f)return@onDrawBehind
         clipPath(outline){
@@ -87,8 +98,61 @@ internal fun Modifier.soapFilm(tint:Color,opacity:Float,round:Boolean,editing:Bo
             val edge=rim*.8f
             drawRoundRect(interference,topLeft=Offset(edge,edge),size=insetSize(edge),
                 cornerRadius=CornerRadius((radius-edge).coerceAtLeast(0f)),style=Stroke(rim))
-            drawPath(reflection,specular,style=Stroke(rim*1.2f,cap=StrokeCap.Round))
-            drawPath(reflected,bounce,style=Stroke(rim*.8f,cap=StrokeCap.Round))
+            val raw=contact()
+            val strength=depth().coerceIn(-.16f,1f)
+            if(raw.isSpecified && kotlin.math.abs(strength)>.005f && !editing){
+                val center=Offset(raw.x.coerceIn(0f,w),raw.y.coerceIn(0f,h))
+                val press=strength.coerceAtLeast(0f)
+                val rebound=(-strength).coerceAtLeast(0f)
+                val radius=dentRadius*(.77f+.23f*press)
+                val shade=Brush.radialGradient(
+                    0f to Color.Black.copy(alpha=.47f*press*a),
+                    .42f to Color.Black.copy(alpha=.32f*press*a),
+                    .73f to film(tint,.19f*press),
+                    .90f to film(cyan,.17f*press),
+                    1f to Color.Transparent,center=center,radius=radius)
+                drawCircle(shade,radius,center)
+                // Inward-facing wall: dark above, reflected light below.
+                val upperCenter=center+Offset(-radius*.12f,-radius*.20f)
+                val upperPocket=Brush.radialGradient(
+                    0f to Color.Black.copy(alpha=.30f*press*a),
+                    .58f to Color.Black.copy(alpha=.19f*press*a),
+                    1f to Color.Transparent,center=upperCenter,radius=radius*.76f)
+                drawCircle(upperPocket,radius*.76f,upperCenter)
+                val glowCenter=center+Offset(radius*.12f,radius*.37f)
+                val glow=Brush.radialGradient(
+                    0f to film(cyan,.20f*press),.5f to film(pink,.12f*press),1f to Color.Transparent,
+                    center=glowCenter,radius=radius*.66f)
+                drawCircle(glow,radius*.66f,glowCenter)
+                val lip=Brush.sweepGradient(
+                    0f to film(cyan,.08f*press),.15f to film(cyan,.48f*press),
+                    .29f to film(Color.White,.57f*press),.43f to film(pink,.36f*press),
+                    .60f to Color.Black.copy(alpha=.23f*press*a),.78f to Color.Transparent,
+                    1f to film(cyan,.08f*press),center=center)
+                drawOval(lip,topLeft=center-Offset(radius*.87f,radius*.78f),
+                    size=Size(radius*1.74f,radius*1.56f),style=Stroke((rim*.95f).coerceAtLeast(.6f)))
+                if(rebound>0f)drawCircle(film(Color.White,rebound*.30f),radius*.88f,center,style=Stroke(rim))
+                // Recalculate the existing reflection curves around the contact.
+                // Points close to the dent deflect, distant points stay put.
+                fun p(x:Float,y:Float)=bend(Offset(w*x,h*y),center,strength)
+                val r1=Path().apply{
+                    val circle=round && w<=h*1.15f && h<=w*1.15f
+                    val start=if(circle)p(.10f,.43f)else p(.07f,.40f)
+                    val c1=if(circle)p(.12f,.18f)else p(.075f,.13f)
+                    val c2=if(circle)p(.37f,.08f)else p(.20f,.07f)
+                    val end=if(circle)p(.58f,.095f)else p(.45f,.07f)
+                    moveTo(start.x,start.y);cubicTo(c1.x,c1.y,c2.x,c2.y,end.x,end.y)
+                }
+                val r2=Path().apply{
+                    val start=p(.93f,.64f);val c1=p(.89f,.83f);val c2=p(.73f,.91f);val end=p(.55f,.94f)
+                    moveTo(start.x,start.y);cubicTo(c1.x,c1.y,c2.x,c2.y,end.x,end.y)
+                }
+                drawPath(r1,specular,style=Stroke(rim*1.2f,cap=StrokeCap.Round))
+                drawPath(r2,bounce,style=Stroke(rim*.8f,cap=StrokeCap.Round))
+            }else{
+                drawPath(reflection,specular,style=Stroke(rim*1.2f,cap=StrokeCap.Round))
+                drawPath(reflected,bounce,style=Stroke(rim*.8f,cap=StrokeCap.Round))
+            }
             if(editing)drawRoundRect(Color.White.copy(alpha=.8f),topLeft=Offset(rim*2,rim*2),size=insetSize(rim*2),
                 cornerRadius=CornerRadius((radius-rim*2).coerceAtLeast(0f)),style=Stroke(.8.dp.toPx()))
         }
