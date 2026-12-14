@@ -1,3 +1,5 @@
 owner-confirmed-independent-encrypted-recovery=true
 candidate-run=49256709869
 2026-12-15: direct pinch-to-resize and two-finger rotation in edit mode, independent tint/text colors and adjustable film rim. Publish only after unit tests, lint, exact APK identity and original permanent signer checks.
+
+Retry after compiler-reported preview modifier grouping fix; retain all verification gates.
