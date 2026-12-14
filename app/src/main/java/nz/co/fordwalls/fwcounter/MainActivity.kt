@@ -396,7 +396,7 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.zIndex(index*2f+1f)
                             .offset{IntOffset(with(density){handleX.toPx()}.roundToInt(),with(density){handleY.toPx()}.roundToInt())}
                             .size(handle)
-                            .pointerInput(b.id,availableW,availableH,edit){
+                            .pointerInput(b.id,availableW,availableH,edit,b.width,b.height,b.x,b.y){
                                 detectDragGestures(onDragStart={
                                     anchorX=(availableW.value-draftW.coerceAtMost(availableW.value))*dragX
                                     anchorY=(availableH.value-draftH.coerceAtMost(availableH.value))*dragY
@@ -410,7 +410,8 @@ class MainActivity : ComponentActivity() {
                                     val nx=if(tx>0f)(anchorX/tx).coerceIn(0f,1f) else 0f
                                     val ny=if(ty>0f)(anchorY/ty).coerceIn(0f,1f) else 0f
                                     if(!latestSave(latest.resizeBubble(b.id,finalW,finalH,nx,ny))){
-                                        draftW=b.width.toFloat();draftH=b.height.toFloat();dragX=b.x;dragY=b.y
+                                        val saved=latest.bubbles.firstOrNull{it.id==b.id}?:b
+                                        draftW=saved.width.toFloat();draftH=saved.height.toFloat();dragX=saved.x;dragY=saved.y
                                     }else{draftW=finalW.toFloat();draftH=finalH.toFloat();dragX=nx;dragY=ny}
                                 },onDragCancel={
                                     draftW=b.width.toFloat();draftH=b.height.toFloat();dragX=b.x;dragY=b.y
