@@ -39,7 +39,19 @@ jobs:
           if [ "$PUBLISH" = true ]; then test "$RECOVERY" = true; fi
           echo "CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
           echo "VERSION=0.1.$((GITHUB_RUN_NUMBER - 1))-alpha" >> "$GITHUB_ENV"
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Locate Android SDK and build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          if [ ! -f "$sdk/platforms/android-35/android.jar" ] || [ ! -x "$sdk/build-tools/35.0.0/apksigner" ]; then
+            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+            if [ ! -x "$manager" ]; then manager=$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n 1); fi
+            test -x "$manager"
+            "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;35.0.0'
+          fi
       - name: Build and test
         run: gradle --no-daemon -PfwBuild="$CODE" -PfwVersion="$VERSION" :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
       - name: Sign and verify
