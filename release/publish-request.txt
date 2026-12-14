@@ -1,3 +1,3 @@
 owner-confirmed-independent-encrypted-recovery=true
 candidate-run=49256709869
-2026-12-14: independent profile library, four starter presets, full-library backup/legacy import, optional synthesized sound feedback. Publish only after release tests, lint, exact APK identity and original signer verification.
+2026-12-14: built-in forward-only official APK updater, optional launch checks, signed catalogue fallback, user-confirmed Android installation. Publish only after release unit tests, lint, package and original signer checks.
