@@ -281,6 +281,11 @@ class MainActivity : ComponentActivity() {
     val haptic=LocalHapticFeedback.current
     val latest by rememberUpdatedState(d)
     val latestSave by rememberUpdatedState(save)
+    // One stable preview state for the lifetime of this dashboard. Placement and
+    // layer modifiers read it directly during layout/draw, not from a captured pose.
+    val gesturePreview=remember{mutableStateOf<BubblePose?>(null)}
+    val alignmentPreview=remember{mutableStateOf<MagneticAlignment?>(null)}
+    LaunchedEffect(edit){if(!edit){gesturePreview.value=null;alignmentPreview.value=null}}
     BackHandler(edit || menu || selected!=null || add || volume || profiles || historyOpen) { if(historyOpen)historyOpen=false else if(profiles) profiles=false else if(volume) volume=false else if(add) add=false else if(selected!=null) selected=null else if(menu) menu=false else setEdit(false) }
     val backdrop=when(d.theme){
         "Mustang"->listOf(Color(0xFF381C2B),Color(0xFF1B111E),Color(0xFF100D18))
@@ -305,8 +310,6 @@ class MainActivity : ComponentActivity() {
         }
         if(edit) Text("EDIT · Drag · Pinch · Twist · Tap for settings",color=accent,fontSize=11.sp,modifier=Modifier.padding(horizontal=16.dp,vertical=3.dp))
         if(error!=null) Text(error,color=Color(0xFFFFA8A8),modifier=Modifier.padding(12.dp))
-        var gesturePose by remember(edit){mutableStateOf<BubblePose?>(null)}
-        var alignment by remember(edit){mutableStateOf<MagneticAlignment?>(null)}
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal=6.dp,vertical=3.dp)) {
             val density=LocalDensity.current
             val availableW=maxWidth
@@ -320,6 +323,8 @@ class MainActivity : ComponentActivity() {
                     if(target==null)return@awaitEachGesture
                     down.consume()
                     var pose=BubblePose.from(target,cw,ch)
+                    gesturePreview.value=pose
+                    alignmentPreview.value=null
                     var moved=false
                     var hasTwisted=false
                     var accumulated=Offset.Zero
@@ -332,36 +337,38 @@ class MainActivity : ComponentActivity() {
                             val multi=event.changes.count{it.pressed}>1
                             val turn=if(multi)event.calculateRotation()else 0f
                             if(kotlin.math.abs(turn)>.01f)hasTwisted=true
+                            val wasMoving=moved
                             accumulated+=pan
                             if(!moved && (multi||accumulated.getDistance()>viewConfiguration.touchSlop))moved=true
                             if(moved){
+                                val appliedPan=if(!wasMoving && !multi)accumulated else pan
                                 val focus=event.calculateCentroid(useCurrent=false)
                                 if(focus.x.isFinite()&&focus.y.isFinite()){
                                     pose=pose.gesture(with(density){focus.x.toDp().value},with(density){focus.y.toDp().value},
-                                        with(density){pan.x.toDp().value},with(density){pan.y.toDp().value},
+                                        with(density){appliedPan.x.toDp().value},with(density){appliedPan.y.toDp().value},
                                         if(multi)event.calculateZoom()else 1f,turn,cw,ch)
                                     val settings=latest
                                     val snap=if(settings.magnets)pose.magnetize(settings.bubbles.filter{it.kind!=Kind.MENU && it.id!=target.id}.map{BubblePose.from(it,cw,ch)},cw,ch,settings.magnetStrength.toFloat(),settings.snapAngle && hasTwisted)else MagneticAlignment(pose)
-                                    alignment=snap
-                                    gesturePose=snap.pose
+                                    alignmentPreview.value=snap
+                                    gesturePreview.value=snap.pose
                                 }
                             }
                             event.changes.forEach{it.consume()}
                         }while(event.changes.any{it.pressed})
                         if(!canceled){
                             if(moved){
-                                val finalPose=gesturePose?:pose
+                                val finalPose=gesturePreview.value?.takeIf{it.id==target.id}?:pose
                                 val sized=finalPose.copy(width=finalPose.width.roundToInt().toFloat(),height=finalPose.height.roundToInt().toFloat()).bounded(cw,ch)
                                 val rounded=if(latest.snap && !latest.magnets)sized.snapPosition(cw,ch)else sized
                                 latestSave(latest.transformBubble(target.id,rounded.width.toInt(),rounded.height.toInt(),rounded.x(cw),rounded.y(ch),rounded.angle))
                             }else selected=target.id
                         }
-                    }finally{gesturePose=null;alignment=null}
+                    }finally{gesturePreview.value=null;alignmentPreview.value=null}
                 }
             }else Modifier)){
-            if(edit && d.magnets && alignment!=null){
+            if(edit && d.magnets){
                 Canvas(Modifier.fillMaxSize().zIndex(10000f)){
-                    val active=alignment
+                    val active=alignmentPreview.value
                     val guide=accent.copy(alpha=.60f)
                     active?.guideX?.let{x->val p=x.dp.toPx();drawLine(guide,Offset(p,0f),Offset(p,size.height),strokeWidth=1.dp.toPx())}
                     active?.guideY?.let{y->val p=y.dp.toPx();drawLine(guide,Offset(0f,p),Offset(size.width,p),strokeWidth=1.dp.toPx())}
@@ -369,9 +376,18 @@ class MainActivity : ComponentActivity() {
             }
             d.bubbles.filter{it.kind!=Kind.MENU}.forEachIndexed { index,b ->
                 key(b.id) {
-                    val pose=gesturePose?.takeIf{it.id==b.id}?:BubblePose.from(b,cw,ch)
-                    val w=pose.width.dp;val h=pose.height.dp
-                    val shape=if(b.circle) CircleShape else RoundedCornerShape((minOf(pose.width,pose.height)*.32f).coerceIn(16f,36f).dp)
+                    val storedPose=rememberUpdatedState(BubblePose.from(b,cw,ch))
+                    val bubbleId=b.id
+                    val livePose=remember(bubbleId,gesturePreview,storedPose){
+                        { gesturePreview.value?.takeIf{it.id==bubbleId}?:storedPose.value }
+                    }
+                    // Dragging only invalidates placement, while pinch remeasures
+                    // only when the actual size changes. Rotation is a layer read.
+                    val dimensions by remember(livePose){
+                        derivedStateOf{val current=livePose();DpSize(current.width.dp,current.height.dp)}
+                    }
+                    val w=dimensions.width;val h=dimensions.height
+                    val shape=if(b.circle) CircleShape else RoundedCornerShape((minOf(w.value,h.value)*.32f).coerceIn(16f,36f).dp)
                     val base=Color(b.color.toInt())
                     val ink=Color(b.textColor.toInt())
                     val interaction=remember{MutableInteractionSource()}
@@ -423,9 +439,11 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     Box(Modifier.zIndex(index.toFloat())
-                        .offset { IntOffset(with(density){(pose.cx-pose.width/2f).dp.toPx()}.roundToInt(),
-                            with(density){(pose.cy-pose.height/2f).dp.toPx()}.roundToInt()) }.size(w,h)
-                        .graphicsLayer{rotationZ=pose.angle}
+                        .offset {
+                            val current=livePose()
+                            IntOffset((current.cx-current.width/2f).dp.roundToPx(),(current.cy-current.height/2f).dp.roundToPx())
+                        }.size(w,h)
+                        .graphicsLayer{rotationZ=livePose().angle}
                         .then(if(!edit)Modifier.clickable(interactionSource=interaction,indication=null,onClick=action)else Modifier)
                         .then(if(d.glass)Modifier.soapFilm(base,b.opacity,b.circle,edit,{contact},{dentDepth.value},b.borderWidth) else Modifier
                             .shadow(if(edit)2.dp else 4.dp,shape,clip=false)

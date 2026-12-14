@@ -143,4 +143,21 @@ class CounterModelTest {
         val d=Dashboard.starter().copy(magnets=false,magnetStrength=12,snapAngle=false)
         assertEquals(d,Json.decodeFromString<Dashboard>(Json.encodeToString(d)))
     }
+    @Test fun successiveDragsStartAtLastCommittedPosition(){
+        val initial=Dashboard.starter()
+        val b=initial.bubbles.first()
+        val cw=360f;val ch=600f
+        val start=BubblePose.from(b,cw,ch)
+        val first=start.gesture(start.cx,start.cy,12f,24f,1f,0f,cw,ch)
+        val saved=initial.transformBubble(b.id,first.width.toInt(),first.height.toInt(),first.x(cw),first.y(ch),first.angle)
+        val resumed=BubblePose.from(saved.bubbles.first(),cw,ch)
+        assertEquals(first.cx,resumed.cx,.001f)
+        assertEquals(first.cy,resumed.cy,.001f)
+        val second=resumed.gesture(resumed.cx,resumed.cy,-7f,30f,1f,0f,cw,ch)
+        assertEquals(resumed.cx-7f,second.cx,.001f)
+        assertEquals(resumed.cy+30f,second.cy,.001f)
+        val final=saved.transformBubble(b.id,second.width.toInt(),second.height.toInt(),second.x(cw),second.y(ch),second.angle)
+        assertEquals(initial.counters,final.counters)
+        assertEquals(second.cx,BubblePose.from(final.bubbles.first(),cw,ch).cx,.001f)
+    }
 }
