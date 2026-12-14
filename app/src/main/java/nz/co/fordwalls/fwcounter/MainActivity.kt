@@ -18,6 +18,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
@@ -260,22 +270,35 @@ class MainActivity : ComponentActivity() {
     val haptic=LocalHapticFeedback.current
     val latest by rememberUpdatedState(d)
     val latestSave by rememberUpdatedState(save)
-    BackHandler(edit || menu || selected!=null || add || volume || profiles) { if(historyOpen)historyOpen=false else if(profiles) profiles=false else if(volume) volume=false else if(add) add=false else if(selected!=null) selected=null else if(menu) menu=false else setEdit(false) }
-    Column(Modifier.fillMaxSize().background(when(d.theme){"Mustang"->Color(0xFF241016);"Midnight"->Color(0xFF101010);else->Color(0xFF0B1422)}).safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
-            Image(painterResource(R.drawable.fw_counter_logo),contentDescription="FW Counter",modifier=Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)))
-            Spacer(Modifier.width(8.dp)); Text("COUNTER",color=Color.White,fontWeight=FontWeight.SemiBold)
-            Spacer(Modifier.weight(1f))
-            Text(if(edit) "EDITING" else "LOCKED",color=if(edit) Color(0xFFFFA8A8) else Color(0xFF91C8FF),fontSize=11.sp)
-            TextButton(onClick={menu=true}) { Text(if(updateAvailable)"Menu •" else "Menu") }
+    BackHandler(edit || menu || selected!=null || add || volume || profiles || historyOpen) { if(historyOpen)historyOpen=false else if(profiles) profiles=false else if(volume) volume=false else if(add) add=false else if(selected!=null) selected=null else if(menu) menu=false else setEdit(false) }
+    val backdrop=when(d.theme){
+        "Mustang"->listOf(Color(0xFF381C2B),Color(0xFF1B111E),Color(0xFF100D18))
+        "Midnight"->listOf(Color(0xFF343B4A),Color(0xFF161B25),Color(0xFF090D14))
+        else->listOf(Color(0xFF294F76),Color(0xFF162B46),Color(0xFF0B1422))
+    }
+    val accent=if(d.theme=="Mustang")Color(0xFFFFA7B3)else Color(0xFFB9DCFF)
+    Column(Modifier.fillMaxSize().background(Brush.linearGradient(backdrop)).safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp).clip(RoundedCornerShape(24.dp))
+            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha=.16f),Color.White.copy(alpha=.045f))))
+            .border(1.dp,Color.White.copy(alpha=.17f),RoundedCornerShape(24.dp)).padding(horizontal=5.dp,vertical=2.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            Image(painterResource(R.drawable.fw_counter_logo),contentDescription="FW Counter",modifier=Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)))
+            Column(Modifier.weight(1f).clickable{profiles=true}.padding(horizontal=6.dp,vertical=3.dp)){
+                Text("FW COUNTER",color=accent,fontSize=10.sp,fontWeight=FontWeight.SemiBold,letterSpacing=1.sp,maxLines=1)
+                Text(library.active.name+" ▾",color=Color.White,fontSize=14.sp,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            GlassTool("↶","Undo",d.undo.isNotEmpty(),false){save(latest.undoLast())}
+            GlassTool("↷","Redo",d.redo.isNotEmpty(),false){save(latest.redoLast())}
+            GlassTool(if(edit)"✓" else "✎",if(edit)"Lock layout" else "Edit layout",true,edit){setEdit(!edit)}
+            GlassTool("☰",if(updateAvailable)"Menu, update available" else "Menu",true,updateAvailable){menu=true}
         }
-        TextButton(onClick={profiles=true},modifier=Modifier.align(Alignment.CenterHorizontally)){Text(library.active.name+" ▾",maxLines=1,overflow=TextOverflow.Ellipsis)}
+        if(edit) Text("EDIT MODE · Drag to move · Tap to customize",color=accent,fontSize=11.sp,modifier=Modifier.padding(horizontal=16.dp,vertical=3.dp))
         if(error!=null) Text(error,color=Color(0xFFFFA8A8),modifier=Modifier.padding(12.dp))
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(8.dp)) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal=6.dp,vertical=3.dp)) {
             val density=LocalDensity.current
             val availableW=maxWidth
             val availableH=maxHeight
-            d.bubbles.forEachIndexed { index,b ->
+            d.bubbles.filter{it.kind!=Kind.MENU}.forEachIndexed { index,b ->
                 key(b.id) {
                     val w=b.width.dp.coerceAtMost(availableW)
                     val h=b.height.dp.coerceAtMost(availableH)
@@ -284,7 +307,11 @@ class MainActivity : ComponentActivity() {
                     val px=with(density){travelX.toPx()}; val py=with(density){travelY.toPx()}
                     var dragX by remember(b.x,edit) { mutableFloatStateOf(b.x) }
                     var dragY by remember(b.y,edit) { mutableFloatStateOf(b.y) }
-                    val shape=if(b.circle) CircleShape else RoundedCornerShape(20.dp)
+                    val shape=if(b.circle) CircleShape else RoundedCornerShape((minOf(b.width,b.height)*.32f).coerceIn(16f,36f).dp)
+                    val base=Color(b.color.toInt())
+                    val interaction=remember{MutableInteractionSource()}
+                    val pressed by interaction.collectIsPressedAsState()
+                    val scale by animateFloatAsState(if(pressed && !edit).96f else 1f,label="bubble press")
                     val content=when(b.kind) { Kind.COUNTER -> d.counters.find{it.id==b.counterId}?.value?.toString() ?: "—"; else -> b.label }
                     val action: () -> Unit = {
                         val current=latest
@@ -294,7 +321,7 @@ class MainActivity : ComponentActivity() {
                             Kind.BUTTON -> { if(count(current,b.actions,b.label.ifBlank{"Button"}) && current.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
                         }
                     }
-                    Box(Modifier.zIndex(if(b.kind==Kind.MENU) 10000f else index.toFloat())
+                    Box(Modifier.zIndex(index.toFloat())
                         .offset { IntOffset((px*dragX).toInt(),(py*dragY).toInt()) }.size(w,h)
                         .then(if(edit) Modifier.pointerInput(b.id,px,py) {
                             detectDragGestures(onDragEnd={latestSave(latest.move(b.id,dragX,dragY))},onDragCancel={
@@ -305,20 +332,26 @@ class MainActivity : ComponentActivity() {
                                 if(py>0) dragY=(dragY+amount.y/py).coerceIn(0f,1f)
                             }
                         } else Modifier)
-                        .clip(shape).background(Color(b.color.toInt()).copy(alpha=b.opacity))
-                        .clickable(onClick=action),contentAlignment=Alignment.Center) {
+                        .graphicsLayer{scaleX=scale;scaleY=scale}
+                        .shadow(if(edit)2.dp else 7.dp,shape,clip=false)
+                        .clip(shape)
+                        .background(if(d.glass)Brush.verticalGradient(listOf(
+                            lerp(base,Color.White,.44f).copy(alpha=b.opacity*.79f),
+                            lerp(base,Color.White,.13f).copy(alpha=b.opacity*.64f),
+                            base.copy(alpha=b.opacity*.72f),
+                            lerp(base,Color.Black,.38f).copy(alpha=b.opacity*.86f)
+                        ))else Brush.verticalGradient(listOf(base.copy(alpha=b.opacity),base.copy(alpha=b.opacity))))
+                        .border(if(edit)1.5.dp else 1.dp,Brush.verticalGradient(listOf(Color.White.copy(alpha=if(edit).8f else .48f*b.opacity),Color.White.copy(alpha=.07f*b.opacity),Color.White.copy(alpha=.24f*b.opacity))),shape)
+                        .clickable(interactionSource=interaction,indication=null,onClick=action),contentAlignment=Alignment.Center) {
+                        if(d.glass)Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(.76f).fillMaxHeight(.32f).padding(top=2.dp)
+                            .clip(RoundedCornerShape(50)).background(Brush.verticalGradient(listOf(Color.White.copy(alpha=.23f*b.opacity),Color.Transparent))))
                         Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.padding(4.dp)) {
                             if(b.kind==Kind.COUNTER) Text(d.counters.find{it.id==b.counterId}?.name ?: "",color=Color.White,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                            Text(content,color=Color.White,fontSize=b.textSize.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text(content,color=Color.White,fontSize=b.textSize.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,style=LocalTextStyle.current.copy(shadow=androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha=.45f),androidx.compose.ui.geometry.Offset(0f,1f),3f)))
                         }
                     }
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth().padding(10.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
-            TextButton(onClick={save(latest.undoLast())},enabled=d.undo.isNotEmpty()) {Text("Undo")}
-            TextButton(onClick={save(latest.redoLast())},enabled=d.redo.isNotEmpty()){Text("Redo")}
-            TextButton(onClick={setEdit(!edit)}) {Text(if(edit) "Lock layout" else "Edit layout")}
         }
     }
     if(menu) AlertDialog(onDismissRequest={menu=false},title={Text("Control panel")},text={
@@ -349,9 +382,8 @@ class MainActivity : ComponentActivity() {
             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("Falcon","Mustang","Midnight").forEach{theme->FilterChip(d.theme==theme,{save(latest.copy(theme=theme))},{Text(theme,fontSize=11.sp)},modifier=Modifier.weight(1f))}}
             TextButton(onClick={menu=false;volume=true}){Text("Volume button controls")}
             Text("Volume control: "+if(d.physical)"enabled" else "disabled",fontSize=12.sp)
-            TextButton(onClick={
-                val m=latest.bubbles.first{it.kind==Kind.MENU};save(latest.move(m.id,.98f,.02f));menu=false
-            }){Text("Recover floating menu")}
+            Row(verticalAlignment=Alignment.CenterVertically){Text("Glossy glass bubbles",Modifier.weight(1f));Switch(d.glass,{save(latest.copy(glass=it))})}
+            Text("Menu is fixed in the top bar, leaving the entire canvas for counting.",fontSize=12.sp)
             TextButton(onClick={menu=false;export()}){Text("Export all profiles")}
             TextButton(onClick={menu=false;restore()}){Text("Import / restore backup")}
             TextButton(onClick={menu=false;openUpdates()}){Text(if(updateAvailable)"Update available" else "Check for updates")}
@@ -581,4 +613,15 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             }else TextButton(enabled=d.history.isNotEmpty(),onClick={confirmClear=true}){Text("Clear recorded history")}
         }
     },confirmButton={TextButton(onClick=close){Text("Done")}})
+}
+
+@Composable private fun GlassTool(symbol:String,label:String,enabled:Boolean,active:Boolean,click:()->Unit){
+    val shape=CircleShape
+    Box(Modifier.size(40.dp).padding(2.dp).clip(shape)
+        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha=if(active).30f else .15f),Color.White.copy(alpha=if(active).12f else .035f))))
+        .border(1.dp,Color.White.copy(alpha=if(active).45f else .18f),shape)
+        .clickable(enabled=enabled,onClick=click)
+        .semantics{contentDescription=label},contentAlignment=Alignment.Center){
+        Text(symbol,color=Color.White.copy(alpha=if(enabled)1f else .32f),fontSize=19.sp,fontWeight=FontWeight.Medium)
+    }
 }

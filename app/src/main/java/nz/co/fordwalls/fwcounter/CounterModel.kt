@@ -32,7 +32,7 @@ fun newId() = UUID.randomUUID().toString()
     val physical: Boolean = false, val volumeUp: List<Action> = emptyList(), val volumeDown: List<Action> = emptyList(),
     val snap: Boolean = false, val theme: String = "Falcon",
     val sound: Boolean = false, val soundStyle: String = "Click", val soundVolume: Int = 45,
-    val redo:List<Map<String,Long>> = emptyList(), val history:List<CountEvent> = emptyList()
+    val redo:List<Map<String,Long>> = emptyList(), val history:List<CountEvent> = emptyList(), val glass:Boolean = true
 ) {
     init {
         require(soundStyle in listOf("Click","Beep","Chime") && soundVolume in 0..100 && theme in listOf("Falcon", "Mustang", "Midnight") && schema == 1 && counters.map { it.id }.distinct().size == counters.size &&
