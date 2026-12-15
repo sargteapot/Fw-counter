@@ -2,6 +2,7 @@ package nz.co.fordwalls.fwcounter
 
 import kotlinx.serialization.Serializable
 import java.util.UUID
+import kotlin.random.Random
 
 fun newId() = UUID.randomUUID().toString()
 @Serializable data class Counter(
@@ -13,8 +14,22 @@ fun newId() = UUID.randomUUID().toString()
     fun clamp(n: Long): Long = n.coerceAtLeast(minimum ?: Long.MIN_VALUE).coerceAtMost(maximum ?: Long.MAX_VALUE)
 }
 @Serializable enum class Kind { COUNTER, BUTTON, MENU }
-@Serializable enum class Operation { ADD, SET, RESET }
-@Serializable data class Action(val counterId: String, val operation: Operation = Operation.ADD, val amount: Long = 1, val useStep: Boolean = false)
+@Serializable enum class Operation { ADD, SET, RESET, RANDOM }
+@Serializable data class Action(val counterId: String, val operation: Operation = Operation.ADD, val amount: Long = 1, val useStep: Boolean = false,
+    val randomMin:Long=1, val randomMax:Long=100) {
+    init { require(operation!=Operation.RANDOM || randomMin<=randomMax) }
+}
+
+/** Uniform inclusive sampling, including the entire signed Long range. */
+internal fun randomInclusive(min:Long,max:Long,random:Random=Random.Default):Long {
+    require(min<=max)
+    return when {
+        min==max -> min
+        max<Long.MAX_VALUE -> random.nextLong(min,max+1)
+        min>Long.MIN_VALUE -> random.nextLong(min-1,max)+1
+        else -> random.nextLong()
+    }
+}
 @Serializable data class Bubble(
     val id: String = newId(), val kind: Kind, val counterId: String? = null,
     val label: String = "", val actions: List<Action> = emptyList(),
@@ -26,7 +41,8 @@ fun newId() = UUID.randomUUID().toString()
         opacity in 0.2f..1f && textSize in 12..72 && textColor in 0xFF000000L..0xFFFFFFFFL && borderWidth in 0f..4f && rotation in -180f..180f) }
 }
 @Serializable data class CountChange(val name:String,val before:Long,val after:Long)
-@Serializable data class CountEvent(val at:Long,val source:String,val changes:List<CountChange>)
+@Serializable data class RandomRoll(val name:String,val minimum:Long,val maximum:Long,val result:Long)
+@Serializable data class CountEvent(val at:Long,val source:String,val changes:List<CountChange>,val rolls:List<RandomRoll> = emptyList())
 @Serializable data class Dashboard(
     val schema: Int = 1, val counters: List<Counter>, val bubbles: List<Bubble>,
     val undo: List<Map<String, Long>> = emptyList(), val haptics: Boolean = true,
@@ -45,7 +61,8 @@ fun newId() = UUID.randomUUID().toString()
         require(bubbles.all { b -> (b.kind != Kind.COUNTER || b.counterId in ids) && b.actions.all { it.counterId in ids } })
         require((volumeUp + volumeDown).all { it.counterId in ids })
     }
-    fun apply(actions: List<Action>,source:String="Count"): Dashboard {
+    fun apply(actions: List<Action>,source:String="Count",random:Random=Random.Default): Dashboard {
+        val rolls=mutableListOf<RandomRoll>()
         val next = actions.fold(counters) { all, a ->
             all.map { c ->
                 if (c.id != a.counterId) c else {
@@ -53,6 +70,13 @@ fun newId() = UUID.randomUUID().toString()
                     val raw = when(a.operation) {
                         Operation.RESET -> c.start
                         Operation.SET -> a.amount
+                        Operation.RANDOM -> {
+                            val low=maxOf(a.randomMin,c.minimum?:Long.MIN_VALUE)
+                            val high=minOf(a.randomMax,c.maximum?:Long.MAX_VALUE)
+                            if(low>high)c.value else randomInclusive(low,high,random).also {
+                                rolls.add(RandomRoll(c.name.take(80),low,high,it))
+                            }
+                        }
                         Operation.ADD -> try { Math.addExact(c.value, delta) } catch (_: ArithmeticException) {
                             if (delta > 0) Long.MAX_VALUE else Long.MIN_VALUE
                         }
@@ -61,19 +85,19 @@ fun newId() = UUID.randomUUID().toString()
                 }
             }
         }
-        return recordValues(next,source)
+        return recordValues(next,source,rolls)
     }
     private fun snapshot()=counters.associate{it.id to it.value}
-    private fun events(next:List<Counter>,source:String):List<CountEvent>{
+    private fun events(next:List<Counter>,source:String,rolls:List<RandomRoll> = emptyList()):List<CountEvent>{
         val before=counters.associateBy{it.id}
         val changes=next.mapNotNull{c->before[c.id]?.let{old->if(old.value!=c.value)CountChange(c.name.take(80),old.value,c.value)else null}}
-        return if(changes.isEmpty())history else (history+CountEvent(System.currentTimeMillis(),source.take(80),changes)).takeLast(150)
+        return if(changes.isEmpty() && rolls.isEmpty())history else (history+CountEvent(System.currentTimeMillis(),source.take(80),changes,rolls)).takeLast(150)
     }
-    fun recordValues(next:List<Counter>,source:String):Dashboard {
-        if(next==counters)return this
+    fun recordValues(next:List<Counter>,source:String,rolls:List<RandomRoll> = emptyList()):Dashboard {
+        if(next==counters && rolls.isEmpty())return this
         val changed=next.any{c->counters.find{it.id==c.id}?.value!=c.value}
         return copy(counters=next,undo=if(changed)(undo+listOf(snapshot())).takeLast(100)else undo,
-            redo=if(changed)emptyList()else redo,history=events(next,source))
+            redo=if(changed)emptyList()else redo,history=events(next,source,rolls))
     }
     fun undoLast(): Dashboard {
         val old=undo.lastOrNull()?:return this
@@ -130,6 +154,13 @@ fun newId() = UUID.randomUUID().toString()
     fun addCounter(name: String): Dashboard {
         val c = Counter(name=name)
         return copy(counters=counters+c, bubbles=bubbles+Bubble(kind=Kind.COUNTER,counterId=c.id,x=.5f,y=.2f,width=180,height=100,color=0xFF1D3049))
+    }
+    fun addRandomGenerator(name:String="Random number",minimum:Long=1,maximum:Long=100):Dashboard {
+        require(minimum<=maximum)
+        val c=Counter(name=name,start=minimum,value=minimum)
+        val display=Bubble(kind=Kind.COUNTER,counterId=c.id,x=.5f,y=.16f,width=220,height=116,color=0xFF1D3049,textSize=48)
+        val roll=Bubble(kind=Kind.BUTTON,label="Roll",actions=listOf(Action(c.id,Operation.RANDOM,randomMin=minimum,randomMax=maximum)),x=.5f,y=.68f,width=180,height=180,circle=true,textSize=36)
+        return copy(counters=counters+c,bubbles=bubbles+display+roll)
     }
     fun deleteCounter(id: String): Dashboard = copy(counters=counters.filterNot{it.id==id},
         bubbles=bubbles.filterNot{it.kind==Kind.COUNTER && it.counterId==id}.map{it.copy(actions=it.actions.filterNot{a->a.counterId==id})},

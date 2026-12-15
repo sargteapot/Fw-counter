@@ -199,4 +199,46 @@ class CounterModelTest {
         assertEquals(hidden,Json.decodeFromString<Dashboard>(Json.encodeToString(hidden)))
         assertTrue(hidden.removeBubble(b.id).actionsForKey(shifted).isEmpty())
     }
+
+    @Test fun randomGeneratorRangeAndHistory(){
+        val d=Preset.RANDOM.create()
+        val c=d.counters.single()
+        val roll=d.bubbles.first{it.kind==Kind.BUTTON}
+        val action=roll.actions.single()
+        assertEquals(Operation.RANDOM,action.operation)
+        val rng=kotlin.random.Random(42)
+        var next=d
+        repeat(1000){
+            next=next.apply(listOf(action),"Roll",rng)
+            assertTrue(next.counters.single().value in 1L..100L)
+        }
+        val same=next.apply(listOf(Action(c.id,Operation.RANDOM,randomMin=7,randomMax=7)),"Roll",rng)
+        val again=same.apply(listOf(Action(c.id,Operation.RANDOM,randomMin=7,randomMax=7)),"Roll",rng)
+        assertEquals(7L,again.counters.single().value)
+        assertEquals(7L,again.history.last().rolls.single().result)
+        assertEquals(same.undo,again.undo)
+        assertEquals(again,Json.decodeFromString<Dashboard>(Json.encodeToString(again)))
+        val mapped=again.assignKey(29,roll.id)
+        assertEquals(Operation.RANDOM,mapped.actionsForKey(29).single().operation)
+    }
+    @Test fun randomInclusiveExtremesAndBounds(){
+        val rng=kotlin.random.Random(99)
+        repeat(100){
+            assertTrue(randomInclusive(Long.MAX_VALUE-1,Long.MAX_VALUE,rng)>=Long.MAX_VALUE-1)
+            assertTrue(randomInclusive(Long.MIN_VALUE,Long.MIN_VALUE+1,rng)<=Long.MIN_VALUE+1)
+            randomInclusive(Long.MIN_VALUE,Long.MAX_VALUE,rng)
+        }
+        val c=Counter(name="Limited",minimum=-2,maximum=2)
+        val d=Dashboard(counters=listOf(c),bubbles=listOf(Bubble(kind=Kind.MENU)))
+        val a=Action(c.id,Operation.RANDOM,randomMin=-100,randomMax=100)
+        repeat(100){
+            val n=d.apply(listOf(a),"Roll",rng)
+            assertTrue(n.counters.single().value in -2L..2L)
+            assertEquals(-2L,n.history.last().rolls.single().minimum)
+        }
+        assertEquals(d,d.apply(listOf(Action(c.id,Operation.RANDOM,randomMin=10,randomMax=20)),"Roll",rng))
+        val first=d.apply(listOf(Action(c.id,Operation.RANDOM,randomMin=2,randomMax=2)),"Roll",rng)
+        assertEquals(0L,first.undoLast().counters.single().value)
+        assertEquals(2L,first.undoLast().redoLast().counters.single().value)
+    }
 }

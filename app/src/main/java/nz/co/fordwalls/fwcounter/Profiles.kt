@@ -31,11 +31,13 @@ enum class Preset(val title:String,val description:String) {
     TALLY("Simple tally","Large plus and smaller minus buttons"),
     LOADING("Loading tracker","Loaded and remaining; one press updates both"),
     TWO("Two independent counters","Separate plus and minus controls"),
+    RANDOM("Random number generator","One result display and a Roll button; range 1–100"),
     BLANK("Blank canvas","Just the floating menu");
     fun create():Dashboard {
         if(this==TALLY)return Dashboard.starter()
         val menu=Bubble(kind=Kind.MENU,label="☰",x=.98f,y=.02f,width=52,height=52,color=0xFF263A52)
         if(this==BLANK)return Dashboard(counters=emptyList(),bubbles=listOf(menu))
+        if(this==RANDOM)return Dashboard(counters=emptyList(),bubbles=listOf(menu)).addRandomGenerator()
         val a=Counter(name=if(this==LOADING)"Loaded" else "Counter A",minimum=if(this==LOADING)0 else null,maximum=if(this==LOADING)10 else null)
         val b=Counter(name=if(this==LOADING)"Remaining" else "Counter B",start=if(this==LOADING)10 else 0,value=if(this==LOADING)10 else 0,minimum=if(this==LOADING)0 else null,maximum=if(this==LOADING)10 else null)
         fun display(c:Counter,x:Float)=Bubble(kind=Kind.COUNTER,counterId=c.id,x=x,y=.18f,width=142,height=96,color=0xFF1D3049,textSize=38)

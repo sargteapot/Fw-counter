@@ -553,6 +553,8 @@ class MainActivity : ComponentActivity() {
             OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={menu=false;profiles=true}){Text("Dashboard profiles")}
             OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={setEdit(!edit);menu=false}) {Text(if(edit)"Lock layout" else "Edit layout")}
             Button(modifier=Modifier.fillMaxWidth(),onClick={menu=false;add=true}) {Text("Add counter")}
+            OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={if(save(latest.addRandomGenerator())){menu=false;setEdit(true)}}){Text("Add random number generator")}
+            Text("Creates a result display and a Roll button. Edit its random range in Actions.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
             val hidden=latest.counters.filter{c->latest.bubbles.none{it.kind==Kind.COUNTER && it.counterId==c.id}}
             hidden.forEach{c->OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={
                 if(save(latest.copy(bubbles=latest.bubbles+Bubble(kind=Kind.COUNTER,counterId=c.id,x=.5f,y=.2f,width=180,height=100,color=0xFF1D3049)))){menu=false;setEdit(true)}
@@ -620,11 +622,24 @@ class MainActivity : ComponentActivity() {
     if(b!=null) BubbleDialog(d,b,edit,{stopLearning();selected=null},{next->if(save(next)){stopLearning();selected=null}},learning && learningBubble==b.id,learnedKey.takeIf{learningBubble==b.id},{startLearning(b.id)},stopLearning)
 }
 
-private data class DraftAction(val id:String=newId(),val target:String,val op:Operation=Operation.ADD,val amount:String="1",val step:Boolean=false) {
-    fun valid(counters:List<Counter>)=counters.any{it.id==target} && (op==Operation.RESET || (op==Operation.ADD && step) || amount.toLongOrNull()!=null)
-    fun action()=Action(target,op,if(op==Operation.RESET)0 else if(op==Operation.ADD && step)if(amount.startsWith("-"))-1 else 1 else amount.toLong(),op==Operation.ADD && step)
+private data class DraftAction(val id:String=newId(),val target:String,val op:Operation=Operation.ADD,val amount:String="1",val step:Boolean=false,
+    val randomMin:String="1",val randomMax:String="100") {
+    fun valid(counters:List<Counter>):Boolean {
+        val c=counters.firstOrNull{it.id==target}?:return false
+        if(op==Operation.RANDOM){
+            val low=randomMin.toLongOrNull()?:return false
+            val high=randomMax.toLongOrNull()?:return false
+            return low<=high && maxOf(low,c.minimum?:Long.MIN_VALUE)<=minOf(high,c.maximum?:Long.MAX_VALUE)
+        }
+        return op==Operation.RESET || (op==Operation.ADD && step) || amount.toLongOrNull()!=null
+    }
+    fun action()=Action(target,op,when {
+        op==Operation.RESET || op==Operation.RANDOM -> 0
+        op==Operation.ADD && step -> if(amount.startsWith("-"))-1 else 1
+        else -> amount.toLong()
+    },op==Operation.ADD && step,if(op==Operation.RANDOM)randomMin.toLong()else 1,if(op==Operation.RANDOM)randomMax.toLong()else 100)
 }
-private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.operation,amount=it.amount.toString(),step=it.useStep)}
+private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.operation,amount=it.amount.toString(),step=it.useStep,randomMin=it.randomMin.toString(),randomMax=it.randomMax.toString())}
 @Composable private fun ActionEditor(counters:List<Counter>,actions:List<DraftAction>,change:(List<DraftAction>)->Unit) {
     if(actions.isEmpty()) Text("No assigned actions",color=MaterialTheme.colorScheme.onSurfaceVariant)
     actions.forEachIndexed { index,a ->
@@ -641,13 +656,20 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                         OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth()){Text(counters.find{it.id==a.target}?.name?:"Select counter")}
                         DropdownMenu(expanded,{expanded=false}){counters.forEach{c->DropdownMenuItem(text={Text(c.name)},onClick={update(a.copy(target=c.id));expanded=false})}}
                     }
-                    Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){Operation.entries.forEach{op->
-                        FilterChip(a.op==op,{update(a.copy(op=op))},{Text(when(op){Operation.ADD->"Add";Operation.SET->"Set";Operation.RESET->"Reset"},fontSize=12.sp)},modifier=Modifier.weight(1f))
-                    }}
+                    Operation.entries.chunked(2).forEach{row->
+                        Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){row.forEach{op->
+                            FilterChip(a.op==op,{update(a.copy(op=op))},{Text(when(op){Operation.ADD->"Add";Operation.SET->"Set";Operation.RESET->"Reset";Operation.RANDOM->"Random"},fontSize=12.sp)},modifier=Modifier.weight(1f))
+                        }}
+                    }
                     if(a.op==Operation.ADD){
                         Row(verticalAlignment=Alignment.CenterVertically){Text("Use counter step",Modifier.weight(1f));Switch(a.step,{update(a.copy(step=it,amount=if(it && a.amount.startsWith("-"))"-1" else if(it)"1" else a.amount))})}
                     }
-                    if(a.op==Operation.ADD && a.step){
+                    if(a.op==Operation.RANDOM){
+                        OutlinedTextField(a.randomMin,{update(a.copy(randomMin=it.take(20)))},label={Text("Random minimum")},singleLine=true,isError=a.randomMin.toLongOrNull()==null)
+                        OutlinedTextField(a.randomMax,{update(a.copy(randomMax=it.take(20)))},label={Text("Random maximum")},singleLine=true,isError=a.randomMax.toLongOrNull()==null)
+                        Text("Both endpoints are included. Replaces the target value with a random whole number. Existing counter limits still apply.",fontSize=12.sp)
+                        if(!a.valid(counters))Text("Choose a valid range that overlaps the target counter limits.",color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+                    }else if(a.op==Operation.ADD && a.step){
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){FilterChip(!a.amount.startsWith("-"),{update(a.copy(amount="1"))},{Text("Increment")});FilterChip(a.amount.startsWith("-"),{update(a.copy(amount="-1"))},{Text("Decrement")})}
                     }else if(a.op!=Operation.RESET) OutlinedTextField(a.amount,{update(a.copy(amount=it.take(20)))},label={Text(if(a.op==Operation.ADD)"Signed amount" else "Set value")},singleLine=true,isError=a.amount.toLongOrNull()==null)
                     if(actions.size>1)Row{
@@ -898,6 +920,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                     Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
                         Text(event.source,fontWeight=FontWeight.Bold)
                         Text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.MEDIUM).format(java.util.Date(event.at)),fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        event.rolls.forEach{r->Text(r.name+": rolled "+r.result+" ("+r.minimum+"–"+r.maximum+")",fontSize=13.sp)}
                         event.changes.forEach{c->Text(c.name+": "+c.before+" → "+c.after,fontSize=13.sp)}
                     }
                 }
