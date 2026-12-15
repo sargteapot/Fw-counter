@@ -16,8 +16,9 @@ fun newId() = UUID.randomUUID().toString()
 @Serializable enum class Kind { COUNTER, BUTTON, MENU }
 @Serializable enum class Operation { ADD, SET, RESET, RANDOM }
 @Serializable data class Action(val counterId: String, val operation: Operation = Operation.ADD, val amount: Long = 1, val useStep: Boolean = false,
-    val randomMin:Long=1, val randomMax:Long=100) {
-    init { require(operation!=Operation.RANDOM || randomMin<=randomMax) }
+    val randomMin:Long=1, val randomMax:Long=100,
+    val relation:RandomRelation=RandomRelation.INDEPENDENT,val referenceId:String?=null,val distance:Long=0) {
+    init { require(operation!=Operation.RANDOM || (randomMin<=randomMax && distance>=0 && (relation==RandomRelation.INDEPENDENT || (referenceId!=null && referenceId!=counterId)))) }
 }
 
 /** Uniform inclusive sampling, including the entire signed Long range. */
@@ -58,32 +59,56 @@ internal fun randomInclusive(min:Long,max:Long,random:Random=Random.Default):Lon
             bubbles.map { it.id }.distinct().size == bubbles.size && bubbles.count { it.kind == Kind.MENU } == 1)
         require(keyAssignments.size<=128 && keyAssignments.all{(key,id)->Shortcuts.valid(key) && bubbles.any{it.id==id && it.kind==Kind.BUTTON}})
         val ids = counters.map { it.id }.toSet()
-        require(bubbles.all { b -> (b.kind != Kind.COUNTER || b.counterId in ids) && b.actions.all { it.counterId in ids } })
-        require((volumeUp + volumeDown).all { it.counterId in ids })
+        require(bubbles.all { b -> (b.kind != Kind.COUNTER || b.counterId in ids) && b.actions.all { it.counterId in ids && (it.operation!=Operation.RANDOM || it.relation==RandomRelation.INDEPENDENT || it.referenceId in ids) } })
+        require((volumeUp + volumeDown).all { it.counterId in ids && (it.operation!=Operation.RANDOM || it.relation==RandomRelation.INDEPENDENT || it.referenceId in ids) })
     }
-    fun apply(actions: List<Action>,source:String="Count",random:Random=Random.Default): Dashboard {
+    fun apply(actions:List<Action>,source:String="Count",random:Random=Random.Default):Dashboard =
+        try{applyChecked(actions,source,random)}catch(_:RandomRuleException){this}
+
+    fun applyChecked(actions:List<Action>,source:String="Count",random:Random=Random.Default):Dashboard {
+        var next=counters
         val rolls=mutableListOf<RandomRoll>()
-        val next = actions.fold(counters) { all, a ->
-            all.map { c ->
-                if (c.id != a.counterId) c else {
-                    val delta = if(a.useStep) (if(a.amount < 0) -c.step else c.step) else a.amount
-                    val raw = when(a.operation) {
-                        Operation.RESET -> c.start
-                        Operation.SET -> a.amount
-                        Operation.RANDOM -> {
-                            val low=maxOf(a.randomMin,c.minimum?:Long.MIN_VALUE)
-                            val high=minOf(a.randomMax,c.maximum?:Long.MAX_VALUE)
-                            if(low>high)c.value else randomInclusive(low,high,random).also {
-                                rolls.add(RandomRoll(c.name.take(80),low,high,it))
+        var i=0
+        while(i<actions.size){
+            val a=actions[i]
+            if(a.operation==Operation.RANDOM){
+                val start=i
+                while(i<actions.size && actions[i].operation==Operation.RANDOM)i++
+                val group=actions.subList(start,i)
+                if(group.any{it.relation!=RandomRelation.INDEPENDENT}){
+                    val results=RandomPlan(next,group).sample(random)
+                    group.zip(results).forEach{(action,roll)->
+                        next=next.map{c->if(c.id==action.counterId)c.copy(value=roll.result)else c}
+                        rolls.add(roll)
+                    }
+                }else group.forEach{action->
+                    next=next.map{c->
+                        if(c.id!=action.counterId)c else{
+                            val low=maxOf(action.randomMin,c.minimum?:Long.MIN_VALUE)
+                            val high=minOf(action.randomMax,c.maximum?:Long.MAX_VALUE)
+                            if(low>high)c else{
+                                val value=randomInclusive(low,high,random)
+                                rolls.add(RandomRoll(c.name.take(80),low,high,value))
+                                c.copy(value=value)
                             }
                         }
-                        Operation.ADD -> try { Math.addExact(c.value, delta) } catch (_: ArithmeticException) {
-                            if (delta > 0) Long.MAX_VALUE else Long.MIN_VALUE
-                        }
                     }
-                    c.copy(value = c.clamp(raw))
+                }
+                continue
+            }
+            next=next.map{c->
+                if(c.id!=a.counterId)c else{
+                    val delta=if(a.useStep)(if(a.amount<0)-c.step else c.step)else a.amount
+                    val raw=when(a.operation){
+                        Operation.RESET->c.start
+                        Operation.SET->a.amount
+                        Operation.ADD->try{Math.addExact(c.value,delta)}catch(_:ArithmeticException){if(delta>0)Long.MAX_VALUE else Long.MIN_VALUE}
+                        Operation.RANDOM->c.value
+                    }
+                    c.copy(value=c.clamp(raw))
                 }
             }
+            i++
         }
         return recordValues(next,source,rolls)
     }
@@ -163,8 +188,8 @@ internal fun randomInclusive(min:Long,max:Long,random:Random=Random.Default):Lon
         return copy(counters=counters+c,bubbles=bubbles+display+roll)
     }
     fun deleteCounter(id: String): Dashboard = copy(counters=counters.filterNot{it.id==id},
-        bubbles=bubbles.filterNot{it.kind==Kind.COUNTER && it.counterId==id}.map{it.copy(actions=it.actions.filterNot{a->a.counterId==id})},
-        volumeUp=volumeUp.filterNot{it.counterId==id},volumeDown=volumeDown.filterNot{it.counterId==id},undo=emptyList(),redo=emptyList())
+        bubbles=bubbles.filterNot{it.kind==Kind.COUNTER && it.counterId==id}.map{it.copy(actions=it.actions.filterNot{a->a.counterId==id || (a.operation==Operation.RANDOM && a.relation!=RandomRelation.INDEPENDENT && a.referenceId==id)})},
+        volumeUp=volumeUp.filterNot{it.counterId==id || (it.operation==Operation.RANDOM && it.relation!=RandomRelation.INDEPENDENT && it.referenceId==id)},volumeDown=volumeDown.filterNot{it.counterId==id || (it.operation==Operation.RANDOM && it.relation!=RandomRelation.INDEPENDENT && it.referenceId==id)},undo=emptyList(),redo=emptyList())
     companion object {
         fun starter(): Dashboard {
             val c = Counter(name="Tally")

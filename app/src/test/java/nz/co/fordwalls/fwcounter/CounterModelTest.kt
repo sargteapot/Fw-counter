@@ -241,4 +241,54 @@ class CounterModelTest {
         assertEquals(0L,first.undoLast().counters.single().value)
         assertEquals(2L,first.undoLast().redoLast().counters.single().value)
     }
+
+    @Test fun linkedRollsSolveFeasibleRangesEvenWithForwardReferences(){
+        val a=Counter(name="A");val b=Counter(name="B")
+        val d=Dashboard(counters=listOf(a,b),bubbles=listOf(Bubble(kind=Kind.MENU)))
+        val rng=kotlin.random.Random(456)
+        val first=Action(a.id,Operation.RANDOM,randomMin=1,randomMax=100,relation=RandomRelation.LESS,referenceId=b.id)
+        val second=Action(b.id,Operation.RANDOM,randomMin=1,randomMax=2)
+        repeat(100){
+            val n=d.applyChecked(listOf(first,second),"Roll",rng)
+            assertEquals(listOf(1L,2L),n.counters.map{it.value})
+            assertEquals(2,n.history.last().rolls.size)
+        }
+        val impossible=second.copy(randomMax=1)
+        assertNotNull(randomRulesError(d.counters,listOf(first,impossible)))
+        assertEquals(d,d.apply(listOf(first,impossible),"Roll",rng))
+        try{d.applyChecked(listOf(Action(a.id,amount=7),first,impossible),"Roll",rng);fail("Expected impossible rule")}catch(_:RandomRuleException){}
+    }
+    @Test fun linkedRollModesAndLongBoundaries(){
+        val a=Counter(name="A");val b=Counter(name="B")
+        val d=Dashboard(counters=listOf(a,b),bubbles=listOf(Bubble(kind=Kind.MENU)))
+        val rng=kotlin.random.Random(31)
+        for(mode in RandomRelation.entries.filter{it!=RandomRelation.INDEPENDENT}){
+            repeat(50){
+                val n=d.applyChecked(listOf(
+                    Action(a.id,Operation.RANDOM,randomMin=-100,randomMax=100),
+                    Action(b.id,Operation.RANDOM,randomMin=-100,randomMax=100,relation=mode,referenceId=a.id,distance=5)
+                ),"Roll",rng)
+                val x=n.counters[0].value;val y=n.counters[1].value
+                assertTrue(when(mode){
+                    RandomRelation.LESS->y<x
+                    RandomRelation.GREATER->y>x
+                    RandomRelation.AT_MOST->y<=x
+                    RandomRelation.AT_LEAST->y>=x
+                    RandomRelation.SAME->y==x
+                    RandomRelation.WITHIN->kotlin.math.abs(y-x)<=5
+                    RandomRelation.EXACT_ABOVE->y-x==5L
+                    RandomRelation.EXACT_BELOW->x-y==5L
+                    RandomRelation.MIN_ABOVE->y-x>=5
+                    RandomRelation.MIN_BELOW->x-y>=5
+                    else->true
+                })
+            }
+        }
+        val extreme=listOf(Action(a.id,Operation.RANDOM,randomMin=Long.MIN_VALUE,randomMax=Long.MAX_VALUE),
+            Action(b.id,Operation.RANDOM,randomMin=Long.MAX_VALUE,randomMax=Long.MAX_VALUE,relation=RandomRelation.EXACT_ABOVE,referenceId=a.id,distance=1))
+        val n=d.applyChecked(extreme,"Roll",rng)
+        assertEquals(Long.MAX_VALUE-1,n.counters[0].value)
+        assertEquals(Long.MAX_VALUE,n.counters[1].value)
+        assertEquals(extreme,Json.decodeFromString<List<Action>>(Json.encodeToString(extreme)))
+    }
 }

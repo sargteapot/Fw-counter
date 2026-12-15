@@ -249,7 +249,7 @@ class MainActivity : ComponentActivity() {
         } catch (_:Exception) { error="Save failed; change not applied."; false }
     }
     private fun count(d:Dashboard,actions:List<Action>,source:String):Boolean {
-        val next=d.apply(actions,source)
+        val next=try{d.applyChecked(actions,source)}catch(e:RandomRuleException){error=e.message;return false}
         if(next==d || !save(next))return false
         if(d.sound && d.soundVolume>0)try {
             if(tone==null || toneVolume!=d.soundVolume){
@@ -623,13 +623,15 @@ class MainActivity : ComponentActivity() {
 }
 
 private data class DraftAction(val id:String=newId(),val target:String,val op:Operation=Operation.ADD,val amount:String="1",val step:Boolean=false,
-    val randomMin:String="1",val randomMax:String="100") {
+    val randomMin:String="1",val randomMax:String="100",val relation:RandomRelation=RandomRelation.INDEPENDENT,
+    val referenceId:String?=null,val distance:String="0") {
     fun valid(counters:List<Counter>):Boolean {
         val c=counters.firstOrNull{it.id==target}?:return false
         if(op==Operation.RANDOM){
             val low=randomMin.toLongOrNull()?:return false
             val high=randomMax.toLongOrNull()?:return false
-            return low<=high && maxOf(low,c.minimum?:Long.MIN_VALUE)<=minOf(high,c.maximum?:Long.MAX_VALUE)
+            return low<=high && maxOf(low,c.minimum?:Long.MIN_VALUE)<=minOf(high,c.maximum?:Long.MAX_VALUE) &&
+                (relation==RandomRelation.INDEPENDENT || (referenceId!=target && counters.any{it.id==referenceId} && (!relation.distance || (distance.toLongOrNull()?:-1)>=0)))
         }
         return op==Operation.RESET || (op==Operation.ADD && step) || amount.toLongOrNull()!=null
     }
@@ -637,9 +639,13 @@ private data class DraftAction(val id:String=newId(),val target:String,val op:Op
         op==Operation.RESET || op==Operation.RANDOM -> 0
         op==Operation.ADD && step -> if(amount.startsWith("-"))-1 else 1
         else -> amount.toLong()
-    },op==Operation.ADD && step,if(op==Operation.RANDOM)randomMin.toLong()else 1,if(op==Operation.RANDOM)randomMax.toLong()else 100)
+    },op==Operation.ADD && step,if(op==Operation.RANDOM)randomMin.toLong()else 1,if(op==Operation.RANDOM)randomMax.toLong()else 100,
+        if(op==Operation.RANDOM)relation else RandomRelation.INDEPENDENT,
+        if(op==Operation.RANDOM && relation!=RandomRelation.INDEPENDENT)referenceId else null,
+        if(op==Operation.RANDOM && relation.distance)distance.toLong()else 0)
 }
-private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.operation,amount=it.amount.toString(),step=it.useStep,randomMin=it.randomMin.toString(),randomMax=it.randomMax.toString())}
+private fun List<DraftAction>.validGroup(counters:List<Counter>)=all{it.valid(counters)} && randomRulesError(counters,map{it.action()})==null
+private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.operation,amount=it.amount.toString(),step=it.useStep,randomMin=it.randomMin.toString(),randomMax=it.randomMax.toString(),relation=it.relation,referenceId=it.referenceId,distance=it.distance.toString())}
 @Composable private fun ActionEditor(counters:List<Counter>,actions:List<DraftAction>,change:(List<DraftAction>)->Unit) {
     if(actions.isEmpty()) Text("No assigned actions",color=MaterialTheme.colorScheme.onSurfaceVariant)
     actions.forEachIndexed { index,a ->
@@ -668,7 +674,28 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
                         OutlinedTextField(a.randomMin,{update(a.copy(randomMin=it.take(20)))},label={Text("Random minimum")},singleLine=true,isError=a.randomMin.toLongOrNull()==null)
                         OutlinedTextField(a.randomMax,{update(a.copy(randomMax=it.take(20)))},label={Text("Random maximum")},singleLine=true,isError=a.randomMax.toLongOrNull()==null)
                         Text("Both endpoints are included. Replaces the target value with a random whole number. Existing counter limits still apply.",fontSize=12.sp)
-                        if(!a.valid(counters))Text("Choose a valid range that overlaps the target counter limits.",color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+                        var ruleMenu by remember{mutableStateOf(false)}
+                        var refMenu by remember{mutableStateOf(false)}
+                        val alternatives=counters.filter{it.id!=a.target}
+                        MenuHeading("Relationship")
+                        Box{
+                            OutlinedButton(onClick={ruleMenu=true},modifier=Modifier.fillMaxWidth()){Text(a.relation.title)}
+                            DropdownMenu(ruleMenu,{ruleMenu=false}){
+                                RandomRelation.entries.forEach{rule->DropdownMenuItem(text={Text(rule.title)},onClick={
+                                    update(a.copy(relation=rule,referenceId=if(rule==RandomRelation.INDEPENDENT)null else a.referenceId?.takeIf{it!=a.target}?:alternatives.firstOrNull()?.id))
+                                    ruleMenu=false
+                                },enabled=rule==RandomRelation.INDEPENDENT || alternatives.isNotEmpty())}
+                            }
+                        }
+                        if(a.relation!=RandomRelation.INDEPENDENT){
+                            Box{
+                                OutlinedButton(onClick={refMenu=true},modifier=Modifier.fillMaxWidth()){Text(counters.firstOrNull{it.id==a.referenceId}?.name?:"Select comparison counter")}
+                                DropdownMenu(refMenu,{refMenu=false}){alternatives.forEach{c->DropdownMenuItem(text={Text(c.name)},onClick={update(a.copy(referenceId=c.id));refMenu=false})}}
+                            }
+                            if(a.relation.distance)OutlinedTextField(a.distance,{update(a.copy(distance=it.take(20)))},label={Text("Distance (non-negative)")},singleLine=true,isError=(a.distance.toLongOrNull()?:-1)<0)
+                            Text("Keep linked random actions together. Their ranges are solved jointly, even if the comparison roll is listed later.",fontSize=12.sp)
+                        }
+                        if(!a.valid(counters))Text("Check the range, comparison counter and distance.",color=MaterialTheme.colorScheme.error,fontSize=12.sp)
                     }else if(a.op==Operation.ADD && a.step){
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){FilterChip(!a.amount.startsWith("-"),{update(a.copy(amount="1"))},{Text("Increment")});FilterChip(a.amount.startsWith("-"),{update(a.copy(amount="-1"))},{Text("Decrement")})}
                     }else if(a.op!=Operation.RESET) OutlinedTextField(a.amount,{update(a.copy(amount=it.take(20)))},label={Text(if(a.op==Operation.ADD)"Signed amount" else "Set value")},singleLine=true,isError=a.amount.toLongOrNull()==null)
@@ -680,6 +707,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             }
         }
     }
+    if(actions.all{it.valid(counters)})randomRulesError(counters,actions.map{it.action()})?.let{Text(it,color=MaterialTheme.colorScheme.error,fontSize=12.sp)}
     Button(modifier=Modifier.fillMaxWidth(),enabled=counters.isNotEmpty() && actions.size<32,onClick={change(actions+DraftAction(target=counters.first().id))}){Text("+ Add action")}
 }
 @Composable private fun VolumeDialog(d:Dashboard,close:()->Unit,save:(Dashboard)->Unit){
@@ -694,7 +722,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
             HorizontalDivider()
             Text("Volume down",fontWeight=FontWeight.Bold);ActionEditor(d.counters,down,{down=it})
         }
-    },confirmButton={Button(enabled=(up+down).all{it.valid(d.counters)},onClick={save(d.copy(physical=enabled,volumeUp=up.map{it.action()},volumeDown=down.map{it.action()}))}){Text("Save")}},dismissButton={OutlinedButton(onClick=close){Text("Cancel")}})
+    },confirmButton={Button(enabled=up.validGroup(d.counters) && down.validGroup(d.counters),onClick={save(d.copy(physical=enabled,volumeUp=up.map{it.action()},volumeDown=down.map{it.action()}))}){Text("Save")}},dismissButton={OutlinedButton(onClick=close){Text("Cancel")}})
 }
 
 @Composable private fun BubbleDialog(d:Dashboard,b:Bubble,edit:Boolean,close:()->Unit,save:(Dashboard)->Unit,learning:Boolean,learnedKey:Int?,learn:()->Unit,stopLearning:()->Unit) {
@@ -731,7 +759,7 @@ private fun List<Action>.drafts()=map{DraftAction(target=it.counterId,op=it.oper
     var removeCounter by remember{mutableStateOf(false)}
     val min=minimum.toLongOrNull();val max=maximum.toLongOrNull()
     val validBounds=(minimum.isBlank()||min!=null)&&(maximum.isBlank()||max!=null)&&(min==null||max==null||min<=max)
-    val valid=(!edit || (parseRgb(colorHex)!=null && parseRgb(textHex)!=null)) && when(b.kind){Kind.COUNTER->name.isNotBlank() && value.toLongOrNull()!=null && (!edit || (start.toLongOrNull()!=null && (step.toLongOrNull()?:0)>0 && validBounds)); Kind.BUTTON->actions.all{it.valid(d.counters)} && shortcutsValid; Kind.MENU->true}
+    val valid=(!edit || (parseRgb(colorHex)!=null && parseRgb(textHex)!=null)) && when(b.kind){Kind.COUNTER->name.isNotBlank() && value.toLongOrNull()!=null && (!edit || (start.toLongOrNull()!=null && (step.toLongOrNull()?:0)>0 && validBounds)); Kind.BUTTON->actions.validGroup(d.counters) && shortcutsValid; Kind.MENU->true}
     AlertDialog(onDismissRequest=close,title={Text(if(edit)if(b.kind==Kind.BUTTON)"Configure button" else "Configure counter" else "Counter value")},text={
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(edit)MenuTabs(if(b.kind==Kind.BUTTON)listOf("Actions","Keys","Appearance","Layout")else listOf("Actions","Appearance","Layout"),section,{if(it!="Keys")stopLearning();section=it})
