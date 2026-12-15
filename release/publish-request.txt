@@ -1,3 +1,5 @@
 owner-confirmed-independent-encrypted-recovery=true
 candidate-run=49256709869
 2026-12-15: intelligent linked random generators, exact relational rules, feasible range solving and atomic failure. Publish only after automated tests, lint, exact APK identity and original permanent signer checks.
+
+Retry: replace API 31-only exact conversion with explicit checked conversion compatible with API 26. All checks remain mandatory.
