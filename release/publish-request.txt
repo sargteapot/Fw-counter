@@ -1,3 +1,3 @@
 owner-confirmed-independent-encrypted-recovery=true
 candidate-run=49256709869
-2026-12-15: menu cleanup, filled and outlined buttons, categorized dashboard and bubble settings, accessibility and sanity fixes. Publish only after unit tests, lint, exact APK identity and original permanent signer checks.
+2026-12-15: inclusive random number actions, standalone generator preset, quick generator creation and roll history. Publish only after automated tests, lint, exact APK identity and original permanent signer checks.
