@@ -25,6 +25,11 @@ internal class RandomPlan(private val counters:List<Counter>,private val actions
     private fun index(id:String)=nodes.indexOf(id).let{if(it<0)fail()else it+1}
     private fun edge(from:Int,to:Int,max:BigInteger){val old=d[from][to];if(old==null || max<old)d[from][to]=max}
     private fun bi(v:Long)=BigInteger.valueOf(v)
+    // Android API 26 compatible exact conversion; reject overflow before narrowing.
+    private fun exactLong(v:BigInteger):Long {
+        if(v<bi(Long.MIN_VALUE) || v>bi(Long.MAX_VALUE))fail()
+        return v.toLong()
+    }
     private fun bound(i:Int,lo:Long,hi:Long){
         if(lo>hi)fail()
         edge(0,i,bi(hi));edge(i,0,bi(lo).negate())
@@ -79,8 +84,8 @@ internal class RandomPlan(private val counters:List<Counter>,private val actions
     fun sample(random:Random):List<RandomRoll>{
         return actions.map{a->
             val i=index(a.counterId)
-            val lo=d[i][0]!!.negate().longValueExact()
-            val hi=d[0][i]!!.longValueExact()
+            val lo=exactLong(d[i][0]!!.negate())
+            val hi=exactLong(d[0][i]!!)
             val value=randomInclusive(lo,hi,random)
             tighten(0,i,bi(value));tighten(i,0,bi(value).negate())
             RandomRoll(counters.first{it.id==a.counterId}.name.take(80),lo,hi,value)
