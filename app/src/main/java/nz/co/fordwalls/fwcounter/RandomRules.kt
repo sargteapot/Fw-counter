@@ -16,7 +16,7 @@ class RandomRuleException(message:String):IllegalArgumentException(message)
 /** Integer difference constraints. BigInteger prevents overflow at signed Long boundaries.
  * Every chosen value has a feasible extension to the remaining variables. Sampling
  * is conditional in action order, not uniform over all possible joint tuples. */
-internal class RandomPlan(private val counters:List<Counter>,private val actions:List<Action>){
+internal class RandomPlan(private val counters:List<Counter>,private val actions:List<Action>,private val flexibleReferences:Boolean=false){
     private val targets=actions.map{it.counterId}
     private val nodes=(targets+actions.mapNotNull{if(it.relation!=RandomRelation.INDEPENDENT)it.referenceId else null}).distinct()
     private val n=nodes.size+1
@@ -34,7 +34,8 @@ internal class RandomPlan(private val counters:List<Counter>,private val actions
         for(id in nodes){
             val c=counters.firstOrNull{it.id==id}?:throw RandomRuleException("A linked counter is missing.")
             val a=actions.firstOrNull{it.counterId==id}
-            if(a==null)bound(index(id),c.value,c.value)
+            if(a==null && flexibleReferences)bound(index(id),c.minimum?:Long.MIN_VALUE,c.maximum?:Long.MAX_VALUE)
+            else if(a==null)bound(index(id),c.value,c.value)
             else bound(index(id),maxOf(a.randomMin,c.minimum?:Long.MIN_VALUE),minOf(a.randomMax,c.maximum?:Long.MAX_VALUE))
         }
         actions.forEach{a->
@@ -98,13 +99,7 @@ internal fun randomRulesError(counters:List<Counter>,actions:List<Action>):Strin
             while(i<actions.size && actions[i].operation==Operation.RANDOM)i++
             val group=actions.subList(start,i)
             if(group.any{it.relation!=RandomRelation.INDEPENDENT}){
-                val targetIds=group.map{it.counterId}.toSet()
-                val refs=group.mapNotNull{it.referenceId}.filter{it !in targetIds}.distinct()
-                // A reference outside the group uses its actual value at execution.
-                // Do not reject it merely because its current value is unsuitable.
-                val flexible=refs.mapNotNull{id->counters.firstOrNull{it.id==id}?.let{c->
-                    Action(c.id,Operation.RANDOM,randomMin=c.minimum?:Long.MIN_VALUE,randomMax=c.maximum?:Long.MAX_VALUE)}}
-                RandomPlan(counters,group+flexible)
+                RandomPlan(counters,group,flexibleReferences=true)
             }
         }
         null
